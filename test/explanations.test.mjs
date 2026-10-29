@@ -121,3 +121,67 @@ describe('explanations', () => {
     assert.equal(new Headers(calls[0].init.headers).get('Accept-Language'), 'de')
   })
 })
+
+describe('the fields of a refused generation', () => {
+  function refusal(findings) {
+    return {
+      type: 'https://normapi.de/problems/invoice-not-permitted',
+      title: 'Invoice not permitted by the rule set',
+      status: 422,
+      detail:
+        'The data describes an invoice the rule set does not permit. Each finding names the violated rule and the request fields it concerns. Fields to correct: buyer.vatId (BR-CO-09).',
+      rulesetVersion: 'v2026-08-31',
+      findings,
+    }
+  }
+
+  async function refused(body) {
+    const { fetch } = answering(422, body)
+    return new Normapi({ fetch }).generateInvoice({}).catch((thrown) => thrown)
+  }
+
+  it('names the request fields each finding concerns', async () => {
+    const error = await refused(
+      refusal([
+        { ...finding, code: 'BR-CO-09', fields: ['buyer.vatId'] },
+        { ...finding, code: 'BR-CL-23', severity: 'WARNING', fields: ['lines[1].unit'] },
+      ]),
+    )
+
+    assert.ok(error instanceof InvoiceNotPermittedError)
+    assert.deepEqual(error.findings[0].fields, ['buyer.vatId'])
+    assert.deepEqual(error.findings[1].fields, ['lines[1].unit'])
+  })
+
+  it('collects the fields of the errors, each once, without the warnings’', async () => {
+    const error = await refused(
+      refusal([
+        { ...finding, code: 'BR-DE-16', fields: ['seller.vatId', 'seller.taxNumber'] },
+        { ...finding, code: 'BR-CO-26', fields: ['seller.identifier', 'seller.vatId'] },
+        { ...finding, code: 'BR-CL-23', severity: 'WARNING', fields: ['lines[1].unit'] },
+      ]),
+    )
+
+    assert.deepEqual(error.fields, ['seller.vatId', 'seller.taxNumber', 'seller.identifier'])
+  })
+
+  it('reads a refusal from a deployment without fields as naming none', async () => {
+    const error = await refused(refusal([finding]))
+
+    assert.deepEqual(error.findings[0].fields, [])
+    assert.deepEqual(error.fields, [])
+  })
+
+  it('keeps a finding whose fields are not a list of names, and its names only', async () => {
+    const error = await refused(
+      refusal([
+        { ...finding, fields: 'buyer.vatId' },
+        { ...finding, fields: ['buyer.vatId', 7, null] },
+      ]),
+    )
+
+    assert.equal(error.findings.length, 2)
+    assert.deepEqual(error.findings[0].fields, [])
+    assert.deepEqual(error.findings[1].fields, ['buyer.vatId'])
+  })
+})

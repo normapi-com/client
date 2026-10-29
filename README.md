@@ -79,8 +79,10 @@ try {
 } catch (error) {
   if (error instanceof InvoiceNotPermittedError) {
     // the data describes an invoice German rules do not permit —
-    // each finding names the violated rule (BR-DE-16, …)
-    for (const f of error.findings) console.error(`${f.code}: ${f.text}`)
+    // each finding names the violated rule (BR-DE-16, …) and the fields
+    // of your data it concerns (seller.vatId, seller.taxNumber)
+    for (const f of error.findings) console.error(`${f.code} [${f.fields.join(', ')}]: ${f.text}`)
+    console.error('to correct:', error.fields) // the errors' fields, each once
   } else {
     throw error
   }
@@ -89,6 +91,13 @@ try {
 
 Money fields accept strings (`"199.00"`) as well as numbers — strings never
 touch a float on their way to the server's BigDecimal.
+
+A refusal's `fields` are paths into the data you sent, written like the
+paths of a 400: `buyer.vatId`, `lines[1].unit`, indices from 0. A missing
+field is named too — a missing Leitweg-ID names `buyerReference` — and a rule
+about one field of every line keeps the position open:
+`lines[].vatExemptionReason`. A finding names none where no field can be
+told, such as a rule on the computed totals.
 
 Prefer CII syntax? `generateInvoice(data, { syntax: 'cii' })`.
 

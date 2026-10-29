@@ -32,6 +32,23 @@ export interface Finding {
   readonly explanation: Explanation | null
 }
 
+/**
+ * A finding of a refused generation: the finding, and the fields of the
+ * request it concerns — the caller sent data, not the XML that
+ * {@link Finding.location} points into.
+ */
+export interface RefusedFinding extends Finding {
+  /**
+   * Paths into the request, e.g. `buyer.vatId` or `lines[1].unit` (indices
+   * from 0). A missing field is named too: a missing Leitweg-ID names
+   * `buyerReference`. A rule about one field of every line keeps the position
+   * open, `lines[].vatExemptionReason`. Empty when no field can be told, as
+   * for a rule on the computed totals, and from a deployment before fields
+   * existed.
+   */
+  readonly fields: readonly string[]
+}
+
 /** What a rule requires, why it typically fires, and how to fix it. */
 export interface Explanation {
   /** What the rule actually requires, in ordinary language. */
@@ -146,17 +163,30 @@ export class ValidatorBusyError extends NormapiError {
  * 422 from generation — the data describes an invoice the official rule set
  * does not permit. Not a bug and not a malformed request: each finding names
  * the violated rule (e.g. BR-DE-16), exactly as the validation endpoint
- * would report it.
+ * would report it, and the request fields it concerns.
  */
 export class InvoiceNotPermittedError extends NormapiError {
-  readonly findings: readonly Finding[]
+  readonly findings: readonly RefusedFinding[]
   readonly rulesetVersion: string
+  /**
+   * The fields to correct: those of the ERROR findings, each once, in the
+   * order the findings name them. A warning's fields are on the finding
+   * alone — a warning did not refuse the invoice.
+   */
+  readonly fields: readonly string[]
 
-  constructor(detail: string, findings: readonly Finding[], rulesetVersion: string) {
+  constructor(detail: string, findings: readonly RefusedFinding[], rulesetVersion: string) {
     super('invoice not permitted by the rule set', 422, detail)
     this.name = 'InvoiceNotPermittedError'
     this.findings = findings
     this.rulesetVersion = rulesetVersion
+    this.fields = [
+      ...new Set(
+        findings
+          .filter((finding) => finding.severity === 'ERROR')
+          .flatMap((finding) => finding.fields),
+      ),
+    ]
   }
 }
 
@@ -1307,11 +1337,12 @@ function toBody(document: string | Uint8Array | ArrayBuffer): string | Uint8Arra
 /** Generation adds one refinement: a 422 with findings names the violated rules. */
 function generationErrorFor(response: Response, body: unknown): NormapiError {
   if (response.status === 422 && isRecord(body) && Array.isArray(body['findings'])) {
-    const findings: Finding[] = []
+    const findings: RefusedFinding[] = []
     for (const candidate of body['findings']) {
       const parsed = parseFinding(candidate)
       if (parsed !== null) {
-        findings.push(parsed)
+        const fields = isRecord(candidate) ? parseFields(candidate['fields']) : []
+        findings.push({ ...parsed, fields })
       }
     }
     const rulesetVersion =
@@ -1416,6 +1447,18 @@ function parseFinding(value: unknown): Finding | null {
     return null
   }
   return { code, severity, text, origin, location, line, column, test, explanation }
+}
+
+/**
+ * The names in a refused finding's `fields`. Anything else names nothing
+ * rather than costing the finding: absent from a deployment before fields
+ * existed, and the rule it names is worth more than a malformed list.
+ */
+function parseFields(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  return value.filter((field): field is string => typeof field === 'string')
 }
 
 /**
