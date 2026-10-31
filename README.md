@@ -186,6 +186,33 @@ await writeFile('rechnung.pdf', pdf)
 The embedded invoice is an XRechnung; `{ profile: 'en16931' }` makes the PDF a
 ZUGFeRD EN 16931 hybrid for a business recipient.
 
+### Your letterhead: `letterhead: 'none'`
+
+The invoice page is printed on your account's letterhead when it has one,
+uploaded in the dashboard at <https://normapi.com/de/konto/briefkopf>. There is
+nothing to pass for that: `letterhead` defaults to `'auto'`, and `'none'` gives
+the standard layout.
+
+```ts
+const { pdf, letterhead, letterheadSkipped } = await generateInvoicePdf(invoiceData, {
+  apiKey: process.env.NORMAPI_API_KEY,
+  letterhead: 'none',
+})
+// letterhead: the id of the letterhead the PDF is printed on, else null
+// letterheadSkipped: why the account's letterhead was left out, else null —
+// here 'requested', if the account has a letterhead
+```
+
+`auto` prints it on the letterhead unless the call is for one of your
+customers (`customer`), the letterhead names a seller and the invoice's seller
+is another, or the letterhead waits for confirmation in the dashboard or
+failed its re-check. `letterheadSkipped` then says why: `customer-call`,
+`seller-mismatch`, `needs-confirmation` or `recheck-failed`, and `requested`
+for `'none'`; a reason a later service adds comes through as it was sent. An
+account without a letterhead gets `null` for both. A letterhead is never named
+by its id, and the client has no methods for managing one; that is done in the
+dashboard.
+
 ## Read an incoming invoice
 
 `parse` turns a received e-invoice into data — XRechnung or any EN 16931

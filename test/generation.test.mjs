@@ -86,4 +86,87 @@ describe('generateInvoicePdf', () => {
     assert.equal(calls[0].url, 'https://api.normapi.de/v1/invoices?syntax=zugferd&profile=en16931')
     assert.equal(new TextDecoder().decode(pdf), '%PDF')
   })
+
+  describe('the letterhead', () => {
+    it('sends nothing about it without the option', async () => {
+      const { fetch, calls } = answering('%PDF')
+
+      await new Normapi({ fetch }).generateInvoicePdf(invoice)
+
+      assert.equal(calls[0].url, 'https://api.normapi.de/v1/invoices?syntax=zugferd')
+    })
+
+    it('sends letterhead=none as a query parameter', async () => {
+      const { fetch, calls } = answering('%PDF')
+
+      await new Normapi({ fetch }).generateInvoicePdf(invoice, { letterhead: 'none' })
+
+      assert.equal(calls[0].url, 'https://api.normapi.de/v1/invoices?syntax=zugferd&letterhead=none')
+    })
+
+    it('sends letterhead=auto when it is asked for by name', async () => {
+      const { fetch, calls } = answering('%PDF')
+
+      await generateInvoicePdf(invoice, { fetch, letterhead: 'auto' })
+
+      assert.equal(calls[0].url, 'https://api.normapi.de/v1/invoices?syntax=zugferd&letterhead=auto')
+    })
+
+    it('keeps the profile and the letterhead apart', async () => {
+      const { fetch, calls } = answering('%PDF')
+
+      await new Normapi({ fetch }).generateInvoicePdf(invoice, {
+        profile: 'en16931',
+        letterhead: 'none',
+      })
+
+      assert.equal(
+        calls[0].url,
+        'https://api.normapi.de/v1/invoices?syntax=zugferd&profile=en16931&letterhead=none',
+      )
+    })
+
+    it('names the letterhead the PDF is printed on', async () => {
+      const { fetch } = answering('%PDF', {
+        'X-Normapi-Letterhead': 'lh_9f2c4e1a7b3d45f6a8c0e2b4d6f81357',
+      })
+
+      const result = await new Normapi({ fetch }).generateInvoicePdf(invoice)
+
+      assert.equal(result.letterhead, 'lh_9f2c4e1a7b3d45f6a8c0e2b4d6f81357')
+      assert.equal(result.letterheadSkipped, null)
+    })
+
+    it('says why the letterhead was left out', async () => {
+      const { fetch } = answering('%PDF', {
+        'X-Normapi-Letterhead': 'none',
+        'X-Normapi-Letterhead-Skipped': 'seller-mismatch',
+      })
+
+      const result = await new Normapi({ fetch }).generateInvoicePdf(invoice)
+
+      assert.equal(result.letterhead, null)
+      assert.equal(result.letterheadSkipped, 'seller-mismatch')
+    })
+
+    it('passes a reason it does not know as it came', async () => {
+      const { fetch } = answering('%PDF', {
+        'X-Normapi-Letterhead': 'none',
+        'X-Normapi-Letterhead-Skipped': 'a-reason-from-a-later-release',
+      })
+
+      const result = await new Normapi({ fetch }).generateInvoicePdf(invoice)
+
+      assert.equal(result.letterheadSkipped, 'a-reason-from-a-later-release')
+    })
+
+    it('has neither without the headers', async () => {
+      const { fetch } = answering('%PDF')
+
+      const result = await new Normapi({ fetch }).generateInvoicePdf(invoice)
+
+      assert.equal(result.letterhead, null)
+      assert.equal(result.letterheadSkipped, null)
+    })
+  })
 })

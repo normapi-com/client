@@ -528,6 +528,17 @@ export interface GeneratePdfOptions {
   /** XRechnung when absent; `en16931` makes it a ZUGFeRD EN 16931 hybrid. */
   readonly profile?: Profile
   /**
+   * Whether the PDF is printed on your account's letterhead, uploaded in the
+   * dashboard at https://normapi.com/de/konto/briefkopf. `auto` (the service's
+   * default when absent) prints it there unless the call is for one of your
+   * customers, the letterhead names a seller and the invoice's seller is
+   * another, or the letterhead waits for confirmation in the dashboard or
+   * failed its re-check; `none` gives the standard layout. A letterhead is
+   * never named by its id. Sent only when given. The result's
+   * {@link GeneratedInvoicePdf.letterhead} says what happened.
+   */
+  readonly letterhead?: 'auto' | 'none'
+  /**
    * The customer this call is for, overriding the client's `customer`; null
    * sends none. See {@link ClientOptions.customer}.
    */
@@ -544,6 +555,22 @@ export interface GeneratedInvoicePdf {
   readonly scenario: string | null
   /** As for {@link GeneratedInvoice}: the fields no document took up. */
   readonly ignoredFields: readonly string[]
+  /**
+   * The id of the letterhead the PDF is printed on (`X-Normapi-Letterhead`);
+   * null when it is not, and for an account without a letterhead, which the
+   * service sends no header for. See {@link GeneratedInvoicePdf.letterheadSkipped}.
+   */
+  readonly letterhead: string | null
+  /**
+   * Why an account's letterhead was left out (`X-Normapi-Letterhead-Skipped`):
+   * `requested` (`letterhead: 'none'`), `customer-call` (a call for one of your
+   * customers), `seller-mismatch` (the letterhead names another seller than the
+   * invoice's), `needs-confirmation` (its warnings wait for confirmation in the
+   * dashboard) or `recheck-failed` (it failed the check that follows an update
+   * of NormAPI). Null when the PDF is printed on it and when the account has
+   * none. A reason a later service adds comes through as the service sent it.
+   */
+  readonly letterheadSkipped: string | null
   readonly customer: string | null
   readonly customerQuota: CustomerQuota | null
 }
@@ -1112,13 +1139,19 @@ export class Normapi {
    * Generate a complete ZUGFeRD hybrid: a PDF/A-3 with a human-readable invoice page and
    * the validated CII invoice embedded. Same guarantee as {@link generateInvoice} — the
    * embedded document passed the official rule set before the response existed.
+   *
+   * The page is printed on the account's letterhead when it has one, uploaded in
+   * the dashboard; `letterhead: 'none'` gives the standard layout, and the
+   * result's `letterhead` and `letterheadSkipped` say which it was and why.
    */
   async generateInvoicePdf(
     invoice: InvoiceInput | ParsedInvoiceData,
     options: GeneratePdfOptions = {},
   ): Promise<GeneratedInvoicePdf> {
     const profile = options.profile === undefined ? '' : `&profile=${options.profile}`
-    const response = await this.fetchImpl(`${this.baseUrl}/v1/invoices?syntax=zugferd${profile}`, {
+    const letterhead = options.letterhead === undefined ? '' : `&letterhead=${options.letterhead}`
+    const query = `syntax=zugferd${profile}${letterhead}`
+    const response = await this.fetchImpl(`${this.baseUrl}/v1/invoices?${query}`, {
       method: 'POST',
       headers: this.headers('application/json', options.customer),
       body: JSON.stringify(invoice),
@@ -1135,6 +1168,8 @@ export class Normapi {
       rulesetVersion: response.headers.get('X-Normapi-Ruleset'),
       scenario: response.headers.get('X-Normapi-Scenario'),
       ignoredFields: ignoredFieldsOf(response),
+      letterhead: letterheadOf(response),
+      letterheadSkipped: response.headers.get('X-Normapi-Letterhead-Skipped'),
       customer: response.headers.get('X-Normapi-Customer'),
       customerQuota: customerQuotaOf(response),
     }
@@ -1267,6 +1302,15 @@ function customerQuotaOf(response: Response): CustomerQuota | null {
 function ignoredFieldsOf(response: Response): readonly string[] {
   const header = response.headers.get('X-Normapi-Ignored-Fields')
   return header === null || header === '' ? [] : header.split(', ')
+}
+
+/**
+ * X-Normapi-Letterhead: the letterhead's id, or null for `none` and for no
+ * header — an account without a letterhead gets neither.
+ */
+function letterheadOf(response: Response): string | null {
+  const header = response.headers.get('X-Normapi-Letterhead')
+  return header === null || header === '' || header === 'none' ? null : header
 }
 
 /** One-shot convenience against the public service. */
