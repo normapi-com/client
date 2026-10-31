@@ -189,7 +189,7 @@ ZUGFeRD EN 16931 hybrid for a business recipient.
 ### Your letterhead: `letterhead: 'none'`
 
 The invoice page is printed on your account's letterhead when it has one,
-uploaded in the dashboard at <https://normapi.com/de/konto/briefkopf>. There is
+uploaded in the dashboard at <https://normapi.com/konto/briefkopf>. There is
 nothing to pass for that: `letterhead` defaults to `'auto'`, and `'none'` gives
 the standard layout.
 

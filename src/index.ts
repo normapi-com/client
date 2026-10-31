@@ -529,7 +529,7 @@ export interface GeneratePdfOptions {
   readonly profile?: Profile
   /**
    * Whether the PDF is printed on your account's letterhead, uploaded in the
-   * dashboard at https://normapi.com/de/konto/briefkopf. `auto` (the service's
+   * dashboard at https://normapi.com/konto/briefkopf. `auto` (the service's
    * default when absent) prints it there unless the call is for one of your
    * customers, the letterhead names a seller and the invoice's seller is
    * another, or the letterhead waits for confirmation in the dashboard or
