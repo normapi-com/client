@@ -42,6 +42,30 @@ detects the content, extracts the embedded invoice XML, and validates that:
 const result = await validate(await readFile('rechnung.pdf'))
 ```
 
+### French invoices: `rules: 'france'`
+
+The German rules judge a document unless you choose otherwise. `rules: 'france'`
+judges it by the French rules instead — FNFE's, the EN 16931 or profile rules
+and then `BR-FR`:
+
+```ts
+const result = await validate(await readFile('facture.xml'), { rules: 'france' })
+
+console.log(result.rules) // 'france'
+console.log(result.notChecked) // what the French rules could not check
+```
+
+The French rules are chosen, never guessed from the document: a German invoice
+fails them at once. `'france'` is the only value; the service refuses any other
+with a 400, and the German rules apply when `rules` is left out. Explanations
+come in French with `language: 'fr'`.
+
+A Factur-X PDF is checked as a file as well, for the profiles France checks —
+PDF/A-3 and the conformance level in its XMP metadata. Those findings are
+errors, and they count towards `acceptable`: `origin: 'PDFA'` for the PDF/A
+check, `'NORMAPI'` for a note NormAPI writes itself, such as an XMP level that
+disagrees with the XML.
+
 ## Generate an invoice
 
 Send invoice data, get back a validated XRechnung 3.0.2 (UBL). The server
@@ -323,6 +347,22 @@ for await (const row of client.customers({ month: '2026-10' })) {
   (`language: 'de' | 'en' | 'fr'`, English by default). Every business rule is
   explained; `explanation` is `null` only on schema findings, and on the PDF/A
   and NormAPI findings described next.
+- `rules` is `'france'` when the French rules judged the document, and is left
+  out of every other result. That includes an EXTENDED-CTC-FR invoice you did
+  not ask `rules: 'france'` for: its identifier is one only France uses, so the
+  service judges it by the French rules anyway (its PDF, if it is one, is
+  then not checked).
+- `suggestedRules` is `'france'` when the document looks like a French invoice
+  and was checked without the French rules. The verdict is the German rules';
+  validate again with `rules: 'france'` to have France's judge it. Left out
+  otherwise.
+- `notChecked` lists what the French rules could not check from the invoice
+  alone, as fixed words: `siren-status`, `ppf-directory`,
+  `invoice-number-uniqueness`, `rules-outside-schematron`, and `chorus-pro` for
+  a public buyer. A passing verdict does not cover these. It is left out when
+  empty, so it only appears in a result of the French rules. The words are typed
+  as plain strings: a word added later reaches you instead of costing you the
+  result.
 - `origin` says what produced a finding: `SCHEMA` and `SCHEMATRON` for every
   invoice, and `PDFA` (the PDF/A-3 check of a Factur-X PDF) and `NORMAPI` (a
   note from NormAPI itself, such as a profile France does not accept) in the

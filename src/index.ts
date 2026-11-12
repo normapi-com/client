@@ -97,6 +97,28 @@ export interface ValidationResult {
    */
   readonly scenario: string | null
   readonly findings: readonly Finding[]
+  /**
+   * `france` when the French rules judged the document; left out otherwise,
+   * so a German result reads as it always has. Asked for with
+   * {@link ValidateOptions.rules}, or chosen by the service for an
+   * EXTENDED-CTC-FR invoice.
+   */
+  readonly rules?: 'france'
+  /**
+   * `france` when the document looks like a French invoice but was checked
+   * without the French rules: the verdict is the German rules', and checking
+   * again with `rules: 'france'` would judge it by France's. Left out
+   * otherwise.
+   */
+  readonly suggestedRules?: 'france'
+  /**
+   * What the French rules could not check from the invoice alone, as fixed
+   * words: `siren-status`, `ppf-directory`, `invoice-number-uniqueness`,
+   * `rules-outside-schematron`, and `chorus-pro` for a public buyer. Left out
+   * when empty, so it is only ever present in a result of the French rules.
+   * A passing verdict does not cover these.
+   */
+  readonly notChecked?: readonly string[]
 }
 
 /** The service rejected or could not process the request (4xx/5xx). */
@@ -205,6 +227,14 @@ export class InvoiceNotPermittedError extends NormapiError {
 export interface ValidateOptions {
   /** Filename echoed into the report; never interpreted. */
   readonly documentName?: string
+  /**
+   * `france` judges the document by FNFE's French rules instead of the German
+   * ones, and for a Factur-X PDF checks the PDF as well, as errors. The French
+   * rules are chosen, never guessed: a German invoice fails them at once.
+   * Left out, the German rules judge it. The service refuses any other word
+   * with a 400.
+   */
+  readonly rules?: 'france'
   /**
    * The customer this call is for, overriding the client's `customer`; null
    * sends none. See {@link ClientOptions.customer}.
@@ -1045,7 +1075,10 @@ export class Normapi {
       headers['X-Document-Name'] = options.documentName
     }
 
-    const response = await this.fetchImpl(`${this.baseUrl}/v1/validate`, {
+    const search =
+      options.rules === undefined ? '' : `?${new URLSearchParams({ rules: options.rules }).toString()}`
+
+    const response = await this.fetchImpl(`${this.baseUrl}/v1/validate${search}`, {
       method: 'POST',
       headers,
       body: toBody(document),
@@ -1611,6 +1644,19 @@ function parseValidationResult(value: unknown): ValidationResult | null {
   if (scenario === undefined) {
     return null
   }
+  // The three fields of the French rules are absent from a German result, and
+  // the service never sends them as null: anything but the known word, or a
+  // list of words, costs the result.
+  const rules = value['rules']
+  const suggestedRules = value['suggestedRules']
+  const notChecked = value['notChecked']
+  if (
+    (rules !== undefined && rules !== 'france') ||
+    (suggestedRules !== undefined && suggestedRules !== 'france') ||
+    (notChecked !== undefined && !listOf(isString)(notChecked))
+  ) {
+    return null
+  }
   const parsedFindings: Finding[] = []
   for (const finding of findings) {
     const parsed = parseFinding(finding)
@@ -1628,6 +1674,9 @@ function parseValidationResult(value: unknown): ValidationResult | null {
     rulesetVersion,
     scenario,
     findings: parsedFindings,
+    ...(rules === undefined ? {} : { rules }),
+    ...(suggestedRules === undefined ? {} : { suggestedRules }),
+    ...(notChecked === undefined ? {} : { notChecked }),
   }
 }
 
