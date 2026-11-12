@@ -73,6 +73,13 @@ export interface Explanation {
   readonly url: string
 }
 
+/**
+ * A rule set the service names in a result: `france` today. Typed so that an
+ * editor suggests it, and open so that a rule set the service learns later
+ * reaches you as its name instead of costing you the whole result.
+ */
+export type RuleSet = 'france' | (string & {})
+
 export interface ValidationResult {
   /** The verdict — the one flag to base an accept/reject decision on. */
   readonly acceptable: boolean
@@ -103,14 +110,14 @@ export interface ValidationResult {
    * {@link ValidateOptions.rules}, or chosen by the service for an
    * EXTENDED-CTC-FR invoice.
    */
-  readonly rules?: 'france'
+  readonly rules?: RuleSet
   /**
    * `france` when the document looks like a French invoice but was checked
    * without the French rules: the verdict is the German rules', and checking
    * again with `rules: 'france'` would judge it by France's. Left out
    * otherwise.
    */
-  readonly suggestedRules?: 'france'
+  readonly suggestedRules?: RuleSet
   /**
    * What the French rules could not check from the invoice alone, as fixed
    * words: `siren-status`, `ppf-directory`, `invoice-number-uniqueness`,
@@ -1616,6 +1623,10 @@ function parseRuleInfo(value: unknown): RuleInfo | null {
   return { code, language, explanation }
 }
 
+function isRuleSet(value: unknown): value is RuleSet {
+  return typeof value === 'string' && value !== ''
+}
+
 function parseValidationResult(value: unknown): ValidationResult | null {
   if (!isRecord(value)) {
     return null
@@ -1645,14 +1656,16 @@ function parseValidationResult(value: unknown): ValidationResult | null {
     return null
   }
   // The three fields of the French rules are absent from a German result, and
-  // the service never sends them as null: anything but the known word, or a
-  // list of words, costs the result.
+  // the service never sends them as null. A rule set's name is passed on
+  // whatever it is — `suggestedRules` can arrive unasked, and a name this
+  // version has not met must not cost the verdict — but it is a name: anything
+  // but non-empty text, or a list of words, costs the result.
   const rules = value['rules']
   const suggestedRules = value['suggestedRules']
   const notChecked = value['notChecked']
   if (
-    (rules !== undefined && rules !== 'france') ||
-    (suggestedRules !== undefined && suggestedRules !== 'france') ||
+    (rules !== undefined && !isRuleSet(rules)) ||
+    (suggestedRules !== undefined && !isRuleSet(suggestedRules)) ||
     (notChecked !== undefined && !listOf(isString)(notChecked))
   ) {
     return null

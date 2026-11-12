@@ -356,6 +356,11 @@ for await (const row of client.customers({ month: '2026-10' })) {
   and was checked without the French rules. The verdict is the German rules';
   validate again with `rules: 'france'` to have France's judge it. Left out
   otherwise.
+- `'france'` is the only rule set today, in `rules` and in `suggestedRules`.
+  Both are typed `RuleSet`, `'france'` or any other text, so an editor suggests
+  `'france'` and a rule set the service names later reaches you as its name
+  rather than costing you the result: the client passes on any other non-empty
+  value the service sends. (The option `rules` you send stays `'france'` only.)
 - `notChecked` lists what the French rules could not check from the invoice
   alone, as fixed words: `siren-status`, `ppf-directory`,
   `invoice-number-uniqueness`, `rules-outside-schematron`, and `chorus-pro` for

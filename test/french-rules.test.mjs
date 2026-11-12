@@ -101,6 +101,15 @@ describe('the fields of a result under the French rules', () => {
     assert.equal('notChecked' in parsed, false)
   })
 
+  it('passes on a rule set it does not know, in rules and in suggestedRules', async () => {
+    const { fetch } = answering(200, result({ rules: 'austria', suggestedRules: 'austria' }))
+
+    const parsed = await new Normapi({ fetch }).validate('<Invoice/>')
+
+    assert.equal(parsed.rules, 'austria')
+    assert.equal(parsed.suggestedRules, 'austria')
+  })
+
   it('leaves all three off a result that does not send them', async () => {
     const { fetch } = answering(200, result())
 
@@ -112,11 +121,12 @@ describe('the fields of a result under the French rules', () => {
   })
 
   for (const [name, extra] of [
-    ['rules of a rule set it does not know', { rules: 'germany' }],
     ['rules that are not text', { rules: true }],
     ['rules that are null', { rules: null }],
-    ['suggestedRules of a rule set it does not know', { suggestedRules: 'spain' }],
+    ['rules that are empty', { rules: '' }],
     ['suggestedRules that are not text', { suggestedRules: 1 }],
+    ['suggestedRules that are null', { suggestedRules: null }],
+    ['suggestedRules that are empty', { suggestedRules: '' }],
     ['notChecked that is not a list', { notChecked: 'siren-status' }],
     ['notChecked holding more than text', { notChecked: ['siren-status', 7] }],
   ]) {
