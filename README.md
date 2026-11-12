@@ -20,7 +20,7 @@ import { readFile } from 'node:fs/promises'
 
 const result = await validate(await readFile('invoice.xml'), {
   documentName: 'invoice.xml',
-  language: 'de', // explanations in German; English when omitted
+  language: 'de', // explanations in German, or 'fr' for French; English when omitted
 })
 
 if (result.acceptable) {
@@ -319,9 +319,20 @@ for await (const row of client.customers({ month: '2026-10' })) {
   used.
 - `text` is the rule set's own wording. `explanation` says the same in plain
   language — `meaning`, `cause`, `fix`, and a `url` to where the rule is
-  explained on normapi.de — in German or English (`language: 'de' | 'en'`,
-  English by default). Every business rule is explained; `explanation` is
-  `null` only on schema findings.
+  explained on normapi.de — in German, English or French
+  (`language: 'de' | 'en' | 'fr'`, English by default). Every business rule is
+  explained; `explanation` is `null` only on schema findings, and on the PDF/A
+  and NormAPI findings described next.
+- `origin` says what produced a finding: `SCHEMA` and `SCHEMATRON` for every
+  invoice, and `PDFA` (the PDF/A-3 check of a Factur-X PDF) and `NORMAPI` (a
+  note from NormAPI itself, such as a profile France does not accept) in the
+  results of the French rules. `validate()` throws on a finding of any other
+  origin rather than return a result with a finding missing.
+- `rule` is the rule a finding belongs to, and it is present only in the
+  results of the French rules. FNFE's French rules write one assert per rule and
+  field, so the `code` `BR-FR-05_BT-22-1` belongs to the `rule` `BR-FR-05`, the
+  code that carries the explanation. Everywhere else the rule is the `code` and
+  `rule` is left out.
 
 ### What a finding's code means
 
@@ -350,7 +361,9 @@ const rule = await explainRule('br-de-15', { language: 'de' })
 // { code: 'BR-DE-15', language: 'de', explanation: { meaning, cause, fix, url } }
 ```
 
-Case does not matter; the result spells the code as the rule set does. It
+Case does not matter; the result spells the code as the rule set does. A French
+assert id names its rule: `explainRule('BR-FR-05_BT-21', { language: 'fr' })`
+answers with `code: 'BR-FR-05'`, explained in French. It
 resolves to `null` for a code no rule has — schema findings (`cvc-*`) carry no
 explanation.
 

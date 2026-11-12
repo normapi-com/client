@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { InvoiceNotPermittedError, NormapiError, Normapi, validate } from '../dist/index.js'
+import { InvoiceNotPermittedError, NormapiError, Normapi, explainRule, validate } from '../dist/index.js'
 
 const explanation = {
   meaning: 'Der Zahlbetrag (BT-115) muss rechnerisch aufgehen.',
@@ -183,5 +183,118 @@ describe('the fields of a refused generation', () => {
     assert.equal(error.findings.length, 2)
     assert.deepEqual(error.findings[0].fields, [])
     assert.deepEqual(error.findings[1].fields, ['buyer.vatId'])
+  })
+})
+
+describe('French, and the origins of the French rules', () => {
+  const explanationFr = {
+    meaning: 'Toute facture doit porter trois notes.',
+    cause: 'Les mentions obligatoires manquent dans le système source.',
+    fix: 'Ajoutez les notes PMT, PMD et AAB.',
+    url: 'https://normapi.com/en/errors#BR-FR-05',
+  }
+
+  // What ?rules=france answers: the PDF/A findings and NormAPI's own notes carry
+  // no explanation and no position, and every finding names its rule.
+  const pdfa = {
+    code: 'PDFA-6.2.11.4.1-2',
+    severity: 'ERROR',
+    text: 'The font program is not embedded (3×)',
+    origin: 'PDFA',
+    location: null,
+    line: null,
+    column: null,
+    test: null,
+    explanation: null,
+    rule: 'PDFA-6.2.11.4.1-2',
+  }
+  const note = {
+    code: 'NORMAPI-FX-XMP-MISSING',
+    severity: 'ERROR',
+    text: 'The PDF carries no Factur-X XMP metadata.',
+    origin: 'NORMAPI',
+    location: null,
+    line: null,
+    column: null,
+    test: null,
+    explanation: null,
+    rule: 'NORMAPI-FX-XMP-MISSING',
+  }
+  const french = {
+    ...finding,
+    code: 'BR-FR-05_BT-22-1',
+    rule: 'BR-FR-05',
+    explanation: explanationFr,
+  }
+
+  it('sends Accept-Language: fr for language fr', async () => {
+    const { fetch, calls } = answering(200, result([french]))
+
+    await new Normapi({ fetch, language: 'fr' }).validate('<Invoice/>')
+
+    assert.equal(new Headers(calls[0].init.headers).get('Accept-Language'), 'fr')
+  })
+
+  it('passes fr through the one-shot validate() and explainRule()', async () => {
+    const validating = answering(200, result([french]))
+    await validate('<Invoice/>', { fetch: validating.fetch, language: 'fr' })
+    assert.equal(new Headers(validating.calls[0].init.headers).get('Accept-Language'), 'fr')
+
+    const explaining = answering(200, { code: 'BR-FR-05', language: 'fr', explanation: explanationFr })
+    await explainRule('BR-FR-05', { fetch: explaining.fetch, language: 'fr' })
+    assert.equal(new Headers(explaining.calls[0].init.headers).get('Accept-Language'), 'fr')
+  })
+
+  it('reads a rule explained in French', async () => {
+    const { fetch } = answering(200, {
+      code: 'BR-FR-05',
+      language: 'fr',
+      explanation: explanationFr,
+    })
+
+    const info = await new Normapi({ fetch, language: 'fr' }).explainRule('BR-FR-05_BT-21')
+
+    assert.deepEqual(info, { code: 'BR-FR-05', language: 'fr', explanation: explanationFr })
+  })
+
+  it('reads a French explanation on a finding, with the rule the finding belongs to', async () => {
+    const { fetch } = answering(200, result([french]))
+
+    const parsed = await new Normapi({ fetch, language: 'fr' }).validate('<Invoice/>')
+
+    assert.equal(parsed.findings[0].code, 'BR-FR-05_BT-22-1')
+    assert.equal(parsed.findings[0].rule, 'BR-FR-05')
+    assert.deepEqual(parsed.findings[0].explanation, explanationFr)
+  })
+
+  it('keeps a result whole when it holds PDFA and NORMAPI findings', async () => {
+    const { fetch } = answering(200, result([finding, pdfa, note, french]))
+
+    const parsed = await new Normapi({ fetch }).validate('<Invoice/>')
+
+    assert.deepEqual(
+      parsed.findings.map((f) => f.origin),
+      ['SCHEMATRON', 'PDFA', 'NORMAPI', 'SCHEMATRON'],
+    )
+    assert.equal(parsed.findings[1].rule, 'PDFA-6.2.11.4.1-2')
+    assert.equal(parsed.findings[2].rule, 'NORMAPI-FX-XMP-MISSING')
+    assert.equal(parsed.findings[1].explanation, null)
+  })
+
+  it('leaves rule off a finding of a German result, which does not send it', async () => {
+    const { fetch } = answering(200, result([finding]))
+
+    const parsed = await new Normapi({ fetch }).validate('<Invoice/>')
+
+    assert.equal(parsed.findings[0].rule, undefined)
+    assert.equal('rule' in parsed.findings[0], false)
+  })
+
+  it('still refuses an origin it does not know, and a rule that is not text', async () => {
+    const unknown = answering(200, result([{ ...finding, origin: 'PEPPOL' }]))
+    await assert.rejects(new Normapi({ fetch: unknown.fetch }).validate('<Invoice/>'), NormapiError)
+
+    const odd = answering(200, result([{ ...finding, rule: 7 }]))
+    await assert.rejects(new Normapi({ fetch: odd.fetch }).validate('<Invoice/>'), NormapiError)
   })
 })

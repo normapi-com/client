@@ -52,7 +52,7 @@ describe('explainRule', () => {
   })
 
   it('throws on a shape it cannot verify', async () => {
-    const { fetch } = answering(200, { code: 'BR-DE-15', language: 'fr', explanation })
+    const { fetch } = answering(200, { code: 'BR-DE-15', language: 'es', explanation })
 
     await assert.rejects(new Normapi({ fetch }).explainRule('BR-DE-15'), NormapiError)
   })

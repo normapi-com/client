@@ -15,7 +15,12 @@ export interface Finding {
   readonly severity: 'ERROR' | 'WARNING' | 'INFORMATION'
   /** The rule set's own explanation text (German for BR-DE rules). */
   readonly text: string
-  readonly origin: 'SCHEMA' | 'SCHEMATRON'
+  /**
+   * What produced the finding: the XML schema, the Schematron rules, or —
+   * only under the French rules — the PDF/A check of a Factur-X PDF (`PDFA`)
+   * or a note from NormAPI itself that belongs to no rule set (`NORMAPI`).
+   */
+  readonly origin: 'SCHEMA' | 'SCHEMATRON' | 'PDFA' | 'NORMAPI'
   /** XPath of the offending node; null for schema findings. */
   readonly location: string | null
   /** Line in the document; null for Schematron findings. */
@@ -24,6 +29,13 @@ export interface Finding {
   readonly column: number | null
   /** The assertion that failed; null for schema findings. */
   readonly test: string | null
+  /**
+   * The rule the finding belongs to. Sent under the French rules only, where
+   * FNFE writes one assert per rule and field, so `code` is `BR-FR-05_BT-22-1`
+   * and `rule` is `BR-FR-05`, the code {@link Normapi.explainRule} takes.
+   * Absent from every other result, where the rule is the `code`.
+   */
+  readonly rule?: string
   /**
    * The rule in plain language, in the language the client asked for (see
    * {@link ClientOptions.language}). Every business rule is explained; null
@@ -210,7 +222,7 @@ export interface RuleInfo {
   /** The code as the rule set spells it, e.g. `BR-DE-23-a`. */
   readonly code: string
   /** The language the explanation is written in. */
-  readonly language: 'de' | 'en'
+  readonly language: 'de' | 'en' | 'fr'
   readonly explanation: Explanation
 }
 
@@ -931,7 +943,7 @@ export interface ClientOptions {
    * The service answers in English when none is given. The rule set's own
    * `text` is never translated.
    */
-  readonly language?: 'de' | 'en'
+  readonly language?: 'de' | 'en' | 'fr'
   /**
    * For software that invoices on behalf of its own customers: your reference
    * for the customer, sent as X-Normapi-Customer with every validation, parse
@@ -949,7 +961,7 @@ const PUBLIC_BASE_URL = 'https://api.normapi.de'
 export class Normapi {
   private readonly baseUrl: string
   private readonly fetchImpl: typeof fetch
-  private readonly language: 'de' | 'en' | undefined
+  private readonly language: 'de' | 'en' | 'fr' | undefined
   private readonly apiKey: string | undefined
   private readonly customer: string | undefined
 
@@ -1473,24 +1485,42 @@ function parseFinding(value: unknown): Finding | null {
   if (severity !== 'ERROR' && severity !== 'WARNING' && severity !== 'INFORMATION') {
     return null
   }
-  if (origin !== 'SCHEMA' && origin !== 'SCHEMATRON') {
+  if (
+    origin !== 'SCHEMA' &&
+    origin !== 'SCHEMATRON' &&
+    origin !== 'PDFA' &&
+    origin !== 'NORMAPI'
+  ) {
     return null
   }
   const location = stringOrNull(value['location'])
   const line = intOrNull(value['line'])
   const column = intOrNull(value['column'])
   const test = stringOrNull(value['test'])
+  const rule = stringOrNull(value['rule'] ?? null)
   const explanation = parseExplanation(value['explanation'])
   if (
     location === undefined ||
     line === undefined ||
     column === undefined ||
     test === undefined ||
+    rule === undefined ||
     explanation === undefined
   ) {
     return null
   }
-  return { code, severity, text, origin, location, line, column, test, explanation }
+  return {
+    code,
+    severity,
+    text,
+    origin,
+    location,
+    line,
+    column,
+    test,
+    ...(rule === null ? {} : { rule }),
+    explanation,
+  }
 }
 
 /**
@@ -1543,7 +1573,7 @@ function parseRuleInfo(value: unknown): RuleInfo | null {
     return null
   }
   const { code, language } = value
-  if (typeof code !== 'string' || (language !== 'de' && language !== 'en')) {
+  if (typeof code !== 'string' || (language !== 'de' && language !== 'en' && language !== 'fr')) {
     return null
   }
   const explanation = parseExplanation(value['explanation'])
