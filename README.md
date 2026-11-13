@@ -170,6 +170,10 @@ in the `france` object, which the profile requires: `recipient` (`'business'`,
 `'abroad'`, `'consumer'` or `'public'`) and `operation` (`'goods'`,
 `'services'` or `'mixed'`).
 
+Upgrading from 0.10: the `Profile` type, and the `profile` of a parse result,
+now include `'france'`. Code that switches over every profile, or keeps a
+`Record<Profile, …>`, needs a `'france'` case before it compiles again.
+
 ```ts
 await generateInvoice(
   {
