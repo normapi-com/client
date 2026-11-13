@@ -269,14 +269,32 @@ export interface RuleInfo {
  * (BR-DE-15), a seller contact (BR-DE-2) and both electronic addresses to
  * EN 16931. `en16931` is the norm alone, which § 14 UStG accepts between
  * businesses; in a ZUGFeRD PDF it is the profile EN 16931.
+ *
+ * `france` writes EN 16931 for a seller established in France, with what
+ * French law adds to it — the cadre de facturation, the coded notes, the legal
+ * mentions — taken from the {@link InvoiceInput.france} object, which it
+ * requires. The invoice is checked against FNFE's French rules (BR-FR) before
+ * it is returned, and a mistake in the request that those rules would refuse
+ * is a 400 naming the field. It declares the same specification as `en16931`,
+ * so a ZUGFeRD PDF carries the profile EN 16931 as well, with its page in
+ * French unless {@link GeneratePdfOptions.pdfLanguage} says otherwise.
  */
-export type Profile = 'xrechnung' | 'en16931'
+export type Profile = 'xrechnung' | 'en16931' | 'france'
+
+/** The language of the page of a ZUGFeRD PDF: its words, dates and numbers. */
+export type PdfLanguage = 'de' | 'fr'
 
 export interface GenerateOptions {
   /** Output syntax: UBL (default) or UN/CEFACT CII. */
   readonly syntax?: 'ubl' | 'cii'
   /** XRechnung when absent. */
   readonly profile?: Profile
+  /**
+   * The language of a ZUGFeRD PDF's page; see {@link GeneratePdfOptions.pdfLanguage}.
+   * UBL and CII have no page: the service ignores the option there and names it
+   * in `ignoredFields`. Sent only when given.
+   */
+  readonly pdfLanguage?: PdfLanguage
   /**
    * The customer this call is for, overriding the client's `customer`; null
    * sends none. See {@link ClientOptions.customer}.
@@ -347,6 +365,28 @@ export interface InvoiceInput {
   /** BT-113, already paid; the amount due is the total less this. */
   readonly prepaidAmount?: number | string
   readonly lines: readonly LineInput[]
+  /**
+   * BT-6, the currency the VAT is accounted in when it is not the invoice's
+   * `currency`, ISO 4217: French law lets an invoice be in any currency if its
+   * VAT is stated in euros. Under every profile it comes with
+   * `vatTotalInTaxCurrency` and is another currency than `currency` — one
+   * without the other, or the invoice's own currency, is a 400 (BR-53). Written
+   * only when given. With `profile: 'france'` it must be `EUR` (BR-FR-CO-12),
+   * and is `EUR` when you give none for an invoice in another currency.
+   */
+  readonly taxCurrency?: string
+  /**
+   * BT-111, the invoice's VAT total in `taxCurrency`, two decimals. You state
+   * it: an exchange rate is a fact about the day, not arithmetic. With
+   * `profile: 'france'`, an invoice whose `currency` is not EUR needs it
+   * (BR-FR-CO-12).
+   */
+  readonly vatTotalInTaxCurrency?: number | string
+  /**
+   * What only France asks of an invoice: required with `profile: 'france'`, and
+   * a 400 naming `france` with any other profile.
+   */
+  readonly france?: FranceInput
 }
 
 export interface PrecedingInvoiceInput {
@@ -424,6 +464,15 @@ export interface PartyInput {
    * number alone satisfies only BR-DE-16; repeating it here is fine.
    */
   readonly identifier?: string
+  /**
+   * BT-29-1 / BT-46-1, the ISO 6523 ICD of `identifier`: "0009" for a French
+   * SIRET, "0160" for a GTIN. Under every profile it is written only when given,
+   * and it comes with an `identifier`: alone it is a 400. With
+   * `profile: 'france'` an identifier needs its scheme (BR-FR-CO-10). The
+   * seller's "0231" is not given here: it comes from
+   * {@link FranceInput.singleTaxablePerson}.
+   */
+  readonly identifierScheme?: string
   /** BT-31 / BT-48, e.g. "DE123456789". */
   readonly vatId?: string
   /** BT-32 — the German Steuernummer. */
@@ -548,6 +597,114 @@ export interface LineInput {
   readonly baseQuantity?: number | string
 }
 
+/**
+ * Who an invoice for France is for. It decides the note BAR or ADN, which of
+ * the buyer's identifiers are required, and the VAT categories possible.
+ * `business`: a business in France (note BAR = B2B), whose SIREN is required.
+ * `abroad`: a business outside France (BAR = B2BINT), with its own address and
+ * scheme; the only recipient for the categories K and G. `consumer`: a private
+ * person (BAR = B2C). `public`: a French public buyer (note ADN = B2G), whose
+ * SIREN and SIRET are required and to whom Chorus Pro's limits apply.
+ */
+export type FranceRecipient = 'business' | 'abroad' | 'consumer' | 'public'
+
+/**
+ * What is invoiced: the first letter of BT-23, the cadre de facturation
+ * (BR-FR-08). `goods` is B, `services` S, `mixed` M — goods and services that
+ * are not incidental to one another.
+ */
+export type FranceOperation = 'goods' | 'services' | 'mixed'
+
+/**
+ * What kind of invoice it is in its life: the digit of BT-23. `standard` is 1;
+ * `paid` is 2, an invoice already paid, whose `dueDate` is the payment date and
+ * whose BT-113 is the whole total (BR-FR-CO-09); `final` is 4, the invoice after
+ * a prepayment (BR-FR-CO-08).
+ */
+export type FranceStage = 'standard' | 'paid' | 'final'
+
+/**
+ * What only France asks of an invoice — the `france` field of the request,
+ * required with `profile: 'france'`. What France shares with the rest of
+ * EN 16931 has a field of its own: a SIREN is `registrationId` with
+ * `registrationIdScheme` "0002", BT-34 and BT-49 are `electronicAddress` with
+ * their scheme, BG-15 is `deliverTo`, BT-13 — a public buyer's engagement
+ * number — is `orderReference`.
+ *
+ * The request is checked before anything is written, and the first mistake
+ * found is a 400 whose `detail` names the field, and the rule or article it
+ * comes from where one applies (a BR-FR rule, a CGI article).
+ */
+export interface FranceInput {
+  /** Who the invoice is for. */
+  readonly recipient: FranceRecipient
+  /** What is invoiced: the first letter of BT-23. */
+  readonly operation: FranceOperation
+  /** The digit of BT-23: `standard` (an ordinary invoice) when absent. */
+  readonly stage?: FranceStage
+  /**
+   * The option to pay VAT on debits (BT-8); the invoice then says so in the
+   * prescribed words. Only for services: with `operation: 'goods'` it is a 400
+   * naming `france.vatOnDebits`. False when absent.
+   */
+  readonly vatOnDebits?: boolean
+  /**
+   * The seller does not charge VAT (franchise en base, CGI 293 B): every line,
+   * allowance and charge is category E, and a line in another category is a 400
+   * naming it. BT-121 is `VATEX-FR-FRANCHISE`, and BT-120 the prescribed words
+   * unless you give a `vatExemptionReason`. False when absent.
+   */
+  readonly vatFranchise?: boolean
+  /**
+   * The discount for early payment, or its absence, in words: the note AAB.
+   * Left out, the note says there is no discount.
+   */
+  readonly discountTerms?: string
+  /**
+   * The rate of the late-payment penalty in words: the note PMD. Left out, the
+   * note gives the legal rate.
+   */
+  readonly latePenalty?: string
+  /**
+   * The fixed fee for the cost of recovering a late payment, in words: the note
+   * PMT. Left out, EUR 40, as D441-5 sets it.
+   */
+  readonly recoveryFee?: string
+  /**
+   * The code service of a public buyer, BT-46 under scheme "0224" (BR-FR-CPRO-11),
+   * which Chorus Pro may require for a given buyer, as it may require an
+   * engagement number in `orderReference` instead. Letters, digits, hyphen,
+   * underscore and point. It is written in CII only: with `syntax: 'ubl'` or a
+   * ZUGFeRD PDF it is a 400 naming `france.serviceCode`.
+   */
+  readonly serviceCode?: string
+  /** The single taxable person (assujetti unique) the seller is a member of. */
+  readonly singleTaxablePerson?: SingleTaxablePersonInput
+  /**
+   * The address the buyer is billed at, when it is not the buyer's own
+   * (L441-9). Printed on the page only: EN 16931 has no term for it, so the XML
+   * does not carry it.
+   */
+  readonly billingAddress?: AddressInput
+}
+
+/**
+ * The single taxable person (assujetti unique) a seller is a member of, CGI 242
+ * nonies A 5° bis: BG-11 with its name, address and VAT number, and the
+ * seller's own identifier as a member. The service writes that identifier
+ * (scheme "0231") and the note TXD from it.
+ */
+export interface SingleTaxablePersonInput {
+  /** The seller's own identifier as a member, 9 digits: BT-29 under scheme "0231". */
+  readonly memberId: string
+  /** BT-62, the single taxable person's name. */
+  readonly name: string
+  /** BT-63, its VAT number. */
+  readonly vatId: string
+  /** BG-12, its address. */
+  readonly address: AddressInput
+}
+
 /** What generation returns: the document, plus the provenance headers. */
 export interface GeneratedInvoice {
   /** The XML document, exactly as the API returned it. */
@@ -574,8 +731,21 @@ export interface CustomerQuota {
 }
 
 export interface GeneratePdfOptions {
-  /** XRechnung when absent; `en16931` makes it a ZUGFeRD EN 16931 hybrid. */
+  /**
+   * XRechnung when absent; `en16931` makes it a ZUGFeRD EN 16931 hybrid, and so
+   * does `france`, with the page in French.
+   */
   readonly profile?: Profile
+  /**
+   * The language of the page: its words, dates and numbers. French under
+   * `profile: 'france'` and German under every other profile when absent — the
+   * seller's country does not decide, so a French seller's XRechnung keeps its
+   * German page. The language changes the words only: the French legal mentions
+   * of a `france` invoice stand in French on a German page too, with German
+   * labels around them. A value other than `'de'` or `'fr'` is a 400 naming
+   * `pdfLanguage`. Sent only when given.
+   */
+  readonly pdfLanguage?: PdfLanguage
   /**
    * Whether the PDF is printed on your account's letterhead, uploaded in the
    * dashboard at https://normapi.com/konto/briefkopf. `auto` (the service's
@@ -712,8 +882,11 @@ export interface ParseResult {
   readonly businessProcess: string | null
   /**
    * The {@link Profile} that declares exactly this BT-24 — what to pass to
-   * generate the invoice again under the same rules. Null for any other
-   * declaration: XRechnung 2.x, a ZUGFeRD BASIC or EXTENDED profile …
+   * generate the invoice again under the same rules. `france` for an invoice
+   * the service reads as French, whose `invoice.france` then holds what France
+   * adds. Null for any other declaration: XRechnung 2.x, a ZUGFeRD BASIC or
+   * EXTENDED profile … — and for a profile this version of the client does not
+   * know, which a later service may name: the rest of the result is still read.
    */
   readonly profile: Profile | null
   readonly invoice: ParsedInvoiceData
@@ -818,6 +991,10 @@ export interface StatedAdjustment {
  * requires, so the required fields are nullable here too; send it back as it
  * is and the service names the first gap in a 400. Amounts are JSON numbers;
  * the exact decimals are in {@link StatedAmounts}.
+ *
+ * The fields that came after the first release are left out, not null, where
+ * the document has none: `france`, `taxCurrency` and `vatTotalInTaxCurrency`
+ * here, and a party's `identifierScheme`. A German invoice has no `france`.
  */
 export interface ParsedInvoiceData {
   readonly invoiceNumber: string | null
@@ -845,6 +1022,65 @@ export interface ParsedInvoiceData {
   readonly charges: readonly ParsedAllowanceCharge[]
   readonly prepaidAmount: number | null
   readonly lines: readonly ParsedLine[]
+  /** BT-6, when VAT is also accounted in another currency; also in `stated.vatAccountingCurrency`. */
+  readonly taxCurrency?: string
+  /** BT-111, in `taxCurrency`; the exact decimals are in `stated.vatTotalInAccountingCurrency`. */
+  readonly vatTotalInTaxCurrency?: number
+  /**
+   * What the document says that only France asks of an invoice: its cadre de
+   * facturation (BT-23), its coded notes, its single taxable person. Present
+   * for an invoice the service reads as French, with the profile `france`;
+   * absent from every other answer, a German invoice's included.
+   */
+  readonly france?: ParsedFrance
+}
+
+/**
+ * A value of a closed list of the service, typed with the values this version
+ * knows, so that an editor suggests them, and open, so that a value the service
+ * adds later reaches you as it was sent instead of costing you the result.
+ */
+type Open<Known extends string> = Known | (string & {})
+
+/**
+ * {@link FranceInput} as a document holds it. The recipient and the operation
+ * are null where the document does not say; the flags are always present, and
+ * the other parts are left out where the document has none.
+ */
+export interface ParsedFrance {
+  /** Who the invoice is for. */
+  readonly recipient: Open<FranceRecipient> | null
+  /** The letter of BT-23. */
+  readonly operation: Open<FranceOperation> | null
+  /** The digit of BT-23. */
+  readonly stage?: Open<FranceStage>
+  /** BT-8. */
+  readonly vatOnDebits: boolean
+  /** BT-121 `VATEX-FR-FRANCHISE`. */
+  readonly vatFranchise: boolean
+  /** The note AAB. */
+  readonly discountTerms?: string
+  /** The note PMD. */
+  readonly latePenalty?: string
+  /** The note PMT. */
+  readonly recoveryFee?: string
+  /** BT-46 under scheme "0224". */
+  readonly serviceCode?: string
+  /** BG-11, and the seller's identifier under scheme "0231". */
+  readonly singleTaxablePerson?: ParsedSingleTaxablePerson
+  /** The address the buyer is billed at, when it is not its own: EN 16931 has no term for it, so a document has none. */
+  readonly billingAddress?: ParsedAddress
+}
+
+export interface ParsedSingleTaxablePerson {
+  /** The seller's identifier under scheme "0231". */
+  readonly memberId: string | null
+  /** BT-62. */
+  readonly name: string | null
+  /** BT-63. */
+  readonly vatId: string | null
+  /** BG-12. */
+  readonly address: ParsedAddress | null
 }
 
 export interface ParsedPrecedingInvoice {
@@ -877,6 +1113,8 @@ export interface ParsedAttachment {
 export interface ParsedParty {
   readonly name: string | null
   readonly identifier: string | null
+  /** BT-29-1 / BT-46-1, the ISO 6523 ICD of `identifier`; left out where the document has none. */
+  readonly identifierScheme?: string
   readonly vatId: string | null
   readonly taxNumber: string | null
   readonly electronicAddress: string | null
@@ -1164,6 +1402,7 @@ export class Normapi {
     const query = new URLSearchParams()
     if (options.syntax !== undefined) query.set('syntax', options.syntax)
     if (options.profile !== undefined) query.set('profile', options.profile)
+    if (options.pdfLanguage !== undefined) query.set('pdfLanguage', options.pdfLanguage)
     const search = query.toString() === '' ? '' : `?${query.toString()}`
     const response = await this.fetchImpl(`${this.baseUrl}/v1/invoices${search}`, {
       method: 'POST',
@@ -1202,7 +1441,9 @@ export class Normapi {
   ): Promise<GeneratedInvoicePdf> {
     const profile = options.profile === undefined ? '' : `&profile=${options.profile}`
     const letterhead = options.letterhead === undefined ? '' : `&letterhead=${options.letterhead}`
-    const query = `syntax=zugferd${profile}${letterhead}`
+    const pdfLanguage =
+      options.pdfLanguage === undefined ? '' : `&pdfLanguage=${options.pdfLanguage}`
+    const query = `syntax=zugferd${profile}${letterhead}${pdfLanguage}`
     const response = await this.fetchImpl(`${this.baseUrl}/v1/invoices?${query}`, {
       method: 'POST',
       headers: this.headers('application/json', options.customer),
@@ -1698,15 +1939,24 @@ function parseValidationResult(value: unknown): ValidationResult | null {
 // guard returns the payload it checked, unknown fields included, so a newer
 // service that sends more still verifies. Each guard is declared against the
 // exported interface: a field the interface has and the shape lacks fails to
-// compile.
+// compile — for an optional field the interface only has to agree with the
+// shape's second list, which names the fields the service leaves out where the
+// document has none: they may be absent, but never null.
 
 type Guard<T> = (value: unknown) => value is T
 
 type Guarded<S> = { readonly [K in keyof S]: S[K] extends Guard<infer T> ? T : never }
 
-function shape<S extends Record<string, Guard<unknown>>>(fields: S): Guard<Guarded<S>> {
-  return (value: unknown): value is Guarded<S> =>
-    isRecord(value) && Object.entries(fields).every(([key, guard]) => guard(value[key]))
+function shape<
+  S extends Record<string, Guard<unknown>>,
+  O extends Record<string, Guard<unknown>> = Record<never, never>,
+>(fields: S, optionalFields?: O): Guard<Guarded<S> & Partial<Guarded<O>>> {
+  const optionalGuards: [string, Guard<unknown>][] =
+    optionalFields === undefined ? [] : Object.entries(optionalFields)
+  return (value: unknown): value is Guarded<S> & Partial<Guarded<O>> =>
+    isRecord(value) &&
+    Object.entries(fields).every(([key, guard]) => guard(value[key])) &&
+    optionalGuards.every(([key, guard]) => !(key in value) || guard(value[key]))
 }
 
 function nullable<T>(guard: Guard<T>): Guard<T | null> {
@@ -1725,6 +1975,10 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
+function isBoolean(value: unknown): value is boolean {
+  return typeof value === 'boolean'
+}
+
 const text = nullable(isString)
 const amount = nullable(isFiniteNumber)
 
@@ -1737,20 +1991,49 @@ const isAddress: Guard<ParsedAddress> = shape({
   country: text,
 })
 
-const isParty: Guard<ParsedParty> = shape({
-  name: text,
-  identifier: text,
-  vatId: text,
-  taxNumber: text,
-  electronicAddress: text,
-  electronicAddressScheme: text,
-  address: nullable(isAddress),
-  contact: nullable(shape({ name: text, phone: text, email: text })),
-  tradingName: text,
-  registrationId: text,
-  registrationIdScheme: text,
-  legalInformation: text,
-})
+const isParty: Guard<ParsedParty> = shape(
+  {
+    name: text,
+    identifier: text,
+    vatId: text,
+    taxNumber: text,
+    electronicAddress: text,
+    electronicAddressScheme: text,
+    address: nullable(isAddress),
+    contact: nullable(shape({ name: text, phone: text, email: text })),
+    tradingName: text,
+    registrationId: text,
+    registrationIdScheme: text,
+    legalInformation: text,
+  },
+  { identifierScheme: isString },
+)
+
+// What France adds. The values of its three closed lists are read as text, not
+// checked against the list: a value the service adds later must not cost the
+// result, any more than a profile does.
+const isFrance: Guard<ParsedFrance> = shape(
+  {
+    recipient: text,
+    operation: text,
+    vatOnDebits: isBoolean,
+    vatFranchise: isBoolean,
+  },
+  {
+    stage: isString,
+    discountTerms: isString,
+    latePenalty: isString,
+    recoveryFee: isString,
+    serviceCode: isString,
+    singleTaxablePerson: shape({
+      memberId: text,
+      name: text,
+      vatId: text,
+      address: nullable(isAddress),
+    }),
+    billingAddress: isAddress,
+  },
+)
 
 const isPayment: Guard<ParsedPayment> = shape({
   meansCode: text,
@@ -1805,48 +2088,55 @@ const isLine: Guard<ParsedLine> = shape({
   baseQuantity: amount,
 })
 
-const isInvoiceData: Guard<ParsedInvoiceData> = shape({
-  invoiceNumber: text,
-  issueDate: text,
-  typeCode: isString,
-  precedingInvoices: listOf(shape({ number: text, issueDate: text })),
-  dueDate: text,
-  deliveryDate: text,
-  deliverTo: nullable(
-    shape({
-      name: text,
-      locationId: text,
-      locationIdScheme: text,
-      address: nullable(isAddress),
-    }),
-  ),
-  invoicePeriod: nullable(isPeriod),
-  currency: text,
-  buyerReference: text,
-  orderReference: text,
-  contractReference: text,
-  projectReference: text,
-  despatchAdviceReference: text,
-  attachments: listOf(
-    shape({
-      id: text,
-      description: text,
-      filename: text,
-      mimeCode: text,
-      content: text,
-      url: text,
-    }),
-  ),
-  note: text,
-  seller: nullable(isParty),
-  buyer: nullable(isParty),
-  payment: nullable(isPayment),
-  paymentTerms: text,
-  allowances: listOf(isAllowanceCharge),
-  charges: listOf(isAllowanceCharge),
-  prepaidAmount: amount,
-  lines: listOf(isLine),
-})
+const isInvoiceData: Guard<ParsedInvoiceData> = shape(
+  {
+    invoiceNumber: text,
+    issueDate: text,
+    typeCode: isString,
+    precedingInvoices: listOf(shape({ number: text, issueDate: text })),
+    dueDate: text,
+    deliveryDate: text,
+    deliverTo: nullable(
+      shape({
+        name: text,
+        locationId: text,
+        locationIdScheme: text,
+        address: nullable(isAddress),
+      }),
+    ),
+    invoicePeriod: nullable(isPeriod),
+    currency: text,
+    buyerReference: text,
+    orderReference: text,
+    contractReference: text,
+    projectReference: text,
+    despatchAdviceReference: text,
+    attachments: listOf(
+      shape({
+        id: text,
+        description: text,
+        filename: text,
+        mimeCode: text,
+        content: text,
+        url: text,
+      }),
+    ),
+    note: text,
+    seller: nullable(isParty),
+    buyer: nullable(isParty),
+    payment: nullable(isPayment),
+    paymentTerms: text,
+    allowances: listOf(isAllowanceCharge),
+    charges: listOf(isAllowanceCharge),
+    prepaidAmount: amount,
+    lines: listOf(isLine),
+  },
+  {
+    taxCurrency: isString,
+    vatTotalInTaxCurrency: isFiniteNumber,
+    france: isFrance,
+  },
+)
 
 const isAdjustments = listOf(shape({ amount: text }))
 
@@ -1896,16 +2186,38 @@ const isNotMapped = listOf(
   }),
 )
 
+function isProfile(value: string): value is Profile {
+  return value === 'xrechnung' || value === 'en16931' || value === 'france'
+}
+
+/**
+ * The profile a parse answer names: one this version knows, or null — which a
+ * profile the service names later also is, since `profile` is what to pass to
+ * generate and this version has nothing it could pass, and the rest of the
+ * answer is as good as ever. Anything else than text or null is another shape:
+ * undefined, which costs the answer.
+ */
+function parseProfile(value: unknown): Profile | null | undefined {
+  if (value === null) {
+    return null
+  }
+  if (typeof value !== 'string') {
+    return undefined
+  }
+  return isProfile(value) ? value : null
+}
+
 function parseParseResult(value: unknown): ParseResult | null {
   if (!isRecord(value)) {
     return null
   }
-  const { syntax, documentKind, source, specificationId, businessProcess, profile } = value
+  const { syntax, documentKind, source, specificationId, businessProcess } = value
   const { invoice, stated, notMapped } = value
+  const profile = parseProfile(value['profile'])
   if (
     (syntax !== 'ubl' && syntax !== 'cii') ||
     (documentKind !== 'invoice' && documentKind !== 'creditNote') ||
-    (profile !== null && profile !== 'xrechnung' && profile !== 'en16931') ||
+    profile === undefined ||
     !text(specificationId) ||
     !text(businessProcess) ||
     !isSource(source) ||

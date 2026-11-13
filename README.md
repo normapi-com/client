@@ -161,6 +161,74 @@ await generateInvoice(
 The document is then checked against EN 16931 itself (scenario
 `EN16931 (UBL Invoice)`), and a ZUGFeRD PDF carries the profile EN 16931.
 
+### Invoices from France: `profile: 'france'`
+
+For a seller established in France, `profile: 'france'` writes the EN 16931
+invoice with what French law adds to it, and checks it against FNFE's French
+rules (`BR-FR`) before it is returned. What only France asks of an invoice goes
+in the `france` object, which the profile requires: `recipient` (`'business'`,
+`'abroad'`, `'consumer'` or `'public'`) and `operation` (`'goods'`,
+`'services'` or `'mixed'`).
+
+```ts
+await generateInvoice(
+  {
+    invoiceNumber: 'F2026-0002',
+    issueDate: '2026-11-03',
+    dueDate: '2026-12-03',
+    invoicePeriod: { startDate: '2026-10-01', endDate: '2026-10-31' },
+    currency: 'EUR',
+    seller: {
+      name: 'Atelier Rivière SAS',
+      vatId: 'FR88100000009',
+      registrationId: '100000009', // the SIREN
+      registrationIdScheme: '0002',
+      electronicAddress: 'facturation@atelier-riviere.example',
+      address: { street: '12 rue des Tanneurs', city: 'Lyon', postcode: '69002', country: 'FR' },
+    },
+    buyer: {
+      name: 'Maison Delcourt SARL',
+      vatId: 'FR37200000008',
+      registrationId: '200000008',
+      registrationIdScheme: '0002',
+      address: { street: '55 avenue de la République', city: 'Nantes', postcode: '44000', country: 'FR' },
+    },
+    payment: { meansCode: '58', iban: 'FR2012542547256985425874698' },
+    lines: [
+      { name: 'Conseil en aménagement d’atelier', quantity: 18, unit: 'HUR', unitPrice: '85.00', vatCategory: 'S', vatRate: 20 },
+    ],
+    france: { recipient: 'business', operation: 'services' },
+  },
+  { profile: 'france', syntax: 'cii', apiKey: process.env.NORMAPI_API_KEY },
+)
+```
+
+`france` also takes `stage`, `vatOnDebits`, `vatFranchise`, the notes
+`discountTerms`, `latePenalty` and `recoveryFee`, a public buyer's
+`serviceCode`, a `singleTaxablePerson` and a `billingAddress`: see
+`FranceInput`. A party's identifier carries its scheme in `identifierScheme`
+(`'0009'` for a SIRET), and an invoice in another currency whose VAT is stated
+in euros gives `taxCurrency` and `vatTotalInTaxCurrency` — these two and the
+scheme belong to every profile. A mistake in the request that the French rules
+would refuse is a 400 whose `detail` names the field.
+
+In a ZUGFeRD PDF the profile is EN 16931 and the page is in French;
+`pdfLanguage: 'de'` gives it in German, and `pdfLanguage: 'fr'` in French under
+any profile. The option is sent only when you give it. For `syntax: 'ubl'` and
+`'cii'` there is no page: the service ignores it and names it in
+`ignoredFields`.
+
+```ts
+const { pdf } = await generateInvoicePdf(invoiceData, {
+  profile: 'france',
+  pdfLanguage: 'fr',
+  apiKey: process.env.NORMAPI_API_KEY,
+})
+```
+
+NormAPI writes and checks the invoice and hands it back to you; what you do
+with it afterwards is yours.
+
 ### Attachments: a timesheet inside the invoice
 
 Supporting documents (BG-24) travel inside the e-invoice as base64, or as a
@@ -208,7 +276,8 @@ await writeFile('rechnung.pdf', pdf)
 ```
 
 The embedded invoice is an XRechnung; `{ profile: 'en16931' }` makes the PDF a
-ZUGFeRD EN 16931 hybrid for a business recipient.
+ZUGFeRD EN 16931 hybrid for a business recipient, and `{ profile: 'france' }`
+one for a seller in France, with its page in French.
 
 ### Your letterhead: `letterhead: 'none'`
 
@@ -258,8 +327,14 @@ console.log(`due: ${stated.amountDue} ${invoice.currency}`)
 
 - `invoice` has the shape `generateInvoice` takes, so a document can be read,
   changed and generated again — `generateInvoice(invoice, { profile })` with
-  the `profile` the result names. Every field is present, `null` where the
-  document has no value.
+  the `profile` the result names: `'xrechnung'`, `'en16931'`, `'france'` for an
+  invoice read as French, or `null` for any other declaration, and for a
+  profile this version does not know, so that a profile the service names later
+  does not cost you the result. Every field is present, `null` where the
+  document has no value — except `france` (what a French invoice carries, with
+  `recipient`, `operation` and the rest), `taxCurrency`, `vatTotalInTaxCurrency`
+  and a party's `identifierScheme`, which are left out where the document has
+  none.
 - `stated` holds what generation computes and the invoice shape therefore
   leaves out — the totals, the VAT breakdown, each line's net — as exact
   decimal strings, never a float: `"336.9"` stays `"336.9"`.
