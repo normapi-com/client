@@ -183,7 +183,7 @@ await generateInvoice(
     invoicePeriod: { startDate: '2026-10-01', endDate: '2026-10-31' },
     currency: 'EUR',
     seller: {
-      name: 'Atelier Rivière SAS',
+      name: 'Atelier Exemple SAS',
       vatId: 'FR88100000009',
       registrationId: '100000009', // the SIREN
       registrationIdScheme: '0002',
@@ -191,7 +191,7 @@ await generateInvoice(
       address: { street: '12 rue des Tanneurs', city: 'Lyon', postcode: '69002', country: 'FR' },
     },
     buyer: {
-      name: 'Maison Delcourt SARL',
+      name: 'Maison Exemple SARL',
       vatId: 'FR37200000008',
       registrationId: '200000008',
       registrationIdScheme: '0002',
