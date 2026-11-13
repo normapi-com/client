@@ -146,11 +146,12 @@ describe('profile france in a parse result', () => {
     assert.equal(result.profile, 'xrechnung')
   })
 
-  it('passes on a recipient, an operation and a stage it does not know', async () => {
+  it('keepsWhatItDoesNotKnowAsIs', async () => {
+    // What a later service might send: values of the closed lists this version
+    // has not met, in an object that has neither flag, and a field of its own.
+    const later = { recipient: 'marketplace', operation: 'rental', stage: 'partial', channel: 'web' }
     const body = frenchAnswer((answer) => {
-      answer.invoice.france.recipient = 'marketplace'
-      answer.invoice.france.operation = 'rental'
-      answer.invoice.france.stage = 'partial'
+      answer.invoice.france = structuredClone(later)
     })
     const { fetch } = answering(200, body)
 
@@ -159,64 +160,165 @@ describe('profile france in a parse result', () => {
     assert.equal(invoice.france?.recipient, 'marketplace')
     assert.equal(invoice.france?.operation, 'rental')
     assert.equal(invoice.france?.stage, 'partial')
+    assert.deepEqual(invoice.france, later)
   })
 
-  it('reads a france object that holds only what the document stated', async () => {
+  it('toleratesAPartialFrance', async () => {
     const body = frenchAnswer((answer) => {
       answer.invoice.france = {
-        recipient: null,
-        operation: 'goods',
-        vatOnDebits: false,
-        vatFranchise: false,
-        singleTaxablePerson: { memberId: null, name: 'Groupe Exemple', vatId: null, address: null },
+        recipient: 'business', // a known value survives
+        operation: 'rental', // an unknown one passes through
+        stage: null,
+        vatOnDebits: true,
+        // vatFranchise is missing
+        discountTerms: null,
+        latePenalty: null,
+        recoveryFee: null,
+        serviceCode: null,
+        singleTaxablePerson: { name: 'Groupe Exemple', memberId: null, address: { city: 'Lyon' } },
+        billingAddress: null,
+        marketplaceOrderId: 'MP-4711', // a field of a later service
       }
+      answer.invoice.seller.identifierScheme = null
+      answer.invoice.buyer.identifierScheme = '0009'
+      answer.invoice.taxCurrency = null
+      answer.invoice.vatTotalInTaxCurrency = null
     })
     const { fetch } = answering(200, body)
 
-    const { invoice } = await new Normapi({ fetch }).parse('<Invoice/>')
+    const result = await new Normapi({ fetch }).parse('<Invoice/>')
 
-    assert.equal(invoice.france?.recipient, null)
-    assert.equal(invoice.france?.stage, undefined)
-    assert.equal(invoice.france?.singleTaxablePerson?.vatId, null)
+    assert.equal(result.profile, 'france')
+    assert.equal(result.invoice.france?.recipient, 'business')
+    assert.equal(result.invoice.france?.operation, 'rental')
+    assert.equal(result.invoice.france?.stage, null)
+    assert.equal(result.invoice.france?.vatOnDebits, true)
+    assert.equal('vatFranchise' in (result.invoice.france ?? {}), false)
+    assert.equal(result.invoice.france?.serviceCode, null)
+    assert.equal(result.invoice.france?.singleTaxablePerson?.name, 'Groupe Exemple')
+    assert.equal(result.invoice.france?.singleTaxablePerson?.memberId, null)
+    assert.equal(result.invoice.france?.singleTaxablePerson?.address?.city, 'Lyon')
+    assert.equal(result.invoice.france?.billingAddress, null)
+    assert.equal(result.invoice.seller?.identifierScheme, null)
+    assert.equal(result.invoice.buyer?.identifierScheme, '0009')
+    assert.equal(result.invoice.taxCurrency, null)
+    assert.equal(result.invoice.vatTotalInTaxCurrency, null)
+    // Nothing read is changed, and nothing the service sent is dropped.
+    assert.deepEqual(result, { ...body, validation: null })
   })
 
-  it('refuses a france object of another shape rather than guess', async () => {
+  it('reads a france that is null, as it came', async () => {
+    const body = frenchAnswer((answer) => {
+      answer.profile = null
+      answer.invoice.france = null
+    })
+    const { fetch } = answering(200, body)
+
+    const result = await new Normapi({ fetch }).parse('<Invoice/>')
+
+    assert.equal(result.invoice.france, null)
+    assert.equal(result.invoice.invoiceNumber, body.invoice.invoiceNumber)
+  })
+
+  it('reads what it can of a france of the wrong type, and never refuses the result for it', async () => {
     const broken = {
-      'a france object that is no object': frenchAnswer((a) => {
-        a.invoice.france = 'france'
-      }),
-      'a france object that is null': frenchAnswer((a) => {
-        a.invoice.france = null
-      }),
-      'a recipient that is no text': frenchAnswer((a) => {
-        a.invoice.france.recipient = 3
-      }),
-      'vatOnDebits as text': frenchAnswer((a) => {
-        a.invoice.france.vatOnDebits = 'true'
-      }),
-      'a missing vatFranchise': frenchAnswer((a) => {
-        delete a.invoice.france.vatFranchise
-      }),
-      'a service code that is no text': frenchAnswer((a) => {
-        a.invoice.france.serviceCode = 12
-      }),
-      'a single taxable person without an address field': frenchAnswer((a) => {
-        delete a.invoice.france.singleTaxablePerson.address
-      }),
-      'an identifier scheme that is no text': frenchAnswer((a) => {
-        a.invoice.seller.identifierScheme = 9
-      }),
-      'a tax currency that is no text': frenchAnswer((a) => {
-        a.invoice.taxCurrency = 978
-      }),
-      'a VAT total in the tax currency as text': frenchAnswer((a) => {
-        a.invoice.vatTotalInTaxCurrency = '46.80'
-      }),
+      'a france that is text': [
+        (a) => {
+          a.invoice.france = 'france'
+        },
+        (r) => assert.equal('france' in r.invoice, false),
+      ],
+      'a france that is a list': [
+        (a) => {
+          a.invoice.france = ['business']
+        },
+        (r) => assert.equal('france' in r.invoice, false),
+      ],
+      'a recipient that is no text': [
+        (a) => {
+          a.invoice.france.recipient = 3
+        },
+        (r) => {
+          assert.equal('recipient' in r.invoice.france, false)
+          assert.equal(r.invoice.france.operation, 'services')
+        },
+      ],
+      'a flag that is text': [
+        (a) => {
+          a.invoice.france.vatOnDebits = 'true'
+        },
+        (r) => {
+          assert.equal('vatOnDebits' in r.invoice.france, false)
+          assert.equal(r.invoice.france.vatFranchise, false)
+        },
+      ],
+      'a service code that is a number': [
+        (a) => {
+          a.invoice.france.serviceCode = 12
+        },
+        (r) => assert.equal('serviceCode' in r.invoice.france, false),
+      ],
+      'a single taxable person that is text': [
+        (a) => {
+          a.invoice.france.singleTaxablePerson = 'Groupe Exemple'
+        },
+        (r) => assert.equal('singleTaxablePerson' in r.invoice.france, false),
+      ],
+      'a single taxable person whose name is a number': [
+        (a) => {
+          a.invoice.france.singleTaxablePerson.name = 5
+        },
+        (r) => {
+          assert.equal('singleTaxablePerson' in r.invoice.france, false)
+          assert.equal(r.invoice.france.serviceCode, 'SERV-ACHATS')
+        },
+      ],
+      'a billing address that is a number': [
+        (a) => {
+          a.invoice.france.billingAddress = 5
+        },
+        (r) => assert.equal('billingAddress' in r.invoice.france, false),
+      ],
+      'an identifier scheme that is a number': [
+        (a) => {
+          a.invoice.seller.identifierScheme = 9
+        },
+        (r) => {
+          assert.equal('identifierScheme' in r.invoice.seller, false)
+          assert.equal(r.invoice.buyer.identifierScheme, '0009')
+        },
+      ],
+      'a tax currency that is a number': [
+        (a) => {
+          a.invoice.taxCurrency = 978
+        },
+        (r) => assert.equal('taxCurrency' in r.invoice, false),
+      ],
+      'a VAT total in the tax currency that is text': [
+        (a) => {
+          a.invoice.vatTotalInTaxCurrency = '46.80'
+        },
+        (r) => assert.equal('vatTotalInTaxCurrency' in r.invoice, false),
+      ],
     }
-    for (const [name, body] of Object.entries(broken)) {
-      const { fetch } = answering(200, body)
-      await assert.rejects(new Normapi({ fetch }).parse('<Invoice/>'), NormapiError, name)
+    for (const [name, [change, check]] of Object.entries(broken)) {
+      const { fetch } = answering(200, frenchAnswer(change))
+
+      const result = await new Normapi({ fetch }).parse('<Invoice/>')
+
+      assert.equal(result.profile, 'france', name)
+      assert.equal(result.invoice.invoiceNumber, responses['21-kartenzahlung-cii'].invoice.invoiceNumber, name)
+      check(result)
     }
+  })
+
+  it('still refuses an invoice whose own fields are of another shape', async () => {
+    const body = frenchAnswer((answer) => {
+      answer.invoice.lines[0].unitPrice = '95.00'
+    })
+    const { fetch } = answering(200, body)
+
+    await assert.rejects(new Normapi({ fetch }).parse('<Invoice/>'), NormapiError)
   })
 })
 

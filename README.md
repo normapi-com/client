@@ -333,8 +333,12 @@ console.log(`due: ${stated.amountDue} ${invoice.currency}`)
   does not cost you the result. Every field is present, `null` where the
   document has no value — except `france` (what a French invoice carries, with
   `recipient`, `operation` and the rest), `taxCurrency`, `vatTotalInTaxCurrency`
-  and a party's `identifierScheme`, which are left out where the document has
-  none.
+  and a party's `identifierScheme`, which are absent or `null` where the
+  document has none. These are read leniently, since a later service may add to
+  them: every part of `france` is optional and may be `null`, a value of
+  `recipient`, `operation` or `stage` this version does not know comes through
+  as the text it was, a part it does not know stays as it came, and a part of
+  the wrong type is read as absent. None of that costs you the result.
 - `stated` holds what generation computes and the invoice shape therefore
   leaves out — the totals, the VAT breakdown, each line's net — as exact
   decimal strings, never a float: `"336.9"` stays `"336.9"`.

@@ -103,21 +103,43 @@ export const numericCurrency: InvoiceInput = { ...french, taxCurrency: 978 }
 // @ts-expect-error the france object has its own shape
 export const frenchAsText: InvoiceInput = { ...french, france: 'france' }
 
-// A parse result: the profile this version knows or null, and the French fields as read.
+// A parse result: the profile this version knows or null, and the French fields as
+// read. Whatever the service leaves out or sends as null is read as absent or null,
+// and a value of a list this version does not know is a string.
 
 declare const result: ParseResult
 
 export const profile: Profile | null = result.profile
-export const read: ParsedFrance | undefined = result.invoice.france
+export const read: ParsedFrance | null | undefined = result.invoice.france
+export const empty: ParsedFrance = {}
+export const nothing: ParsedFrance = {
+  recipient: null,
+  operation: null,
+  stage: null,
+  vatOnDebits: null,
+  vatFranchise: null,
+  discountTerms: null,
+  latePenalty: null,
+  recoveryFee: null,
+  serviceCode: null,
+  singleTaxablePerson: null,
+  billingAddress: null,
+}
+export const later: ParsedFrance = { recipient: 'marketplace', operation: 'rental', stage: 'partial' }
+export const partialPerson: ParsedFrance = { singleTaxablePerson: { name: 'Groupe Exemple', address: { city: 'Lyon' } } }
 export const recipient: string | null | undefined = result.invoice.france?.recipient
-export const stage: string | undefined = result.invoice.france?.stage
-export const flag: boolean | undefined = result.invoice.france?.vatOnDebits
+export const stage: string | null | undefined = result.invoice.france?.stage
+export const flag: boolean | null | undefined = result.invoice.france?.vatOnDebits
 export const memberId: string | null | undefined = result.invoice.france?.singleTaxablePerson?.memberId
 export const city: string | null | undefined = result.invoice.france?.singleTaxablePerson?.address?.city
 export const billing: string | null | undefined = result.invoice.france?.billingAddress?.city
-export const scheme: string | undefined = result.invoice.seller?.identifierScheme
-export const taxCurrency: string | undefined = result.invoice.taxCurrency
-export const vatTotal: number | undefined = result.invoice.vatTotalInTaxCurrency
+export const scheme: string | null | undefined = result.invoice.seller?.identifierScheme
+export const taxCurrency: string | null | undefined = result.invoice.taxCurrency
+export const vatTotal: number | null | undefined = result.invoice.vatTotalInTaxCurrency
+// @ts-expect-error the recipient is text, never a number
+export const numericRecipient: ParsedFrance = { recipient: 3 }
+// @ts-expect-error a flag is a flag, or null
+export const textFlag: ParsedFrance = { vatOnDebits: 'yes' }
 // @ts-expect-error the profile is a name, never a number
 export const numericProfile: number | null = result.profile
 

@@ -992,9 +992,11 @@ export interface StatedAdjustment {
  * is and the service names the first gap in a 400. Amounts are JSON numbers;
  * the exact decimals are in {@link StatedAmounts}.
  *
- * The fields that came after the first release are left out, not null, where
- * the document has none: `france`, `taxCurrency` and `vatTotalInTaxCurrency`
- * here, and a party's `identifierScheme`. A German invoice has no `france`.
+ * The fields that came after the first release may be absent or null where the
+ * document has none: `france`, `taxCurrency` and `vatTotalInTaxCurrency` here,
+ * and a party's `identifierScheme`. A German invoice has no `france`. They are
+ * read leniently: one of the wrong type is read as absent, and never costs you
+ * the result.
  */
 export interface ParsedInvoiceData {
   readonly invoiceNumber: string | null
@@ -1023,16 +1025,16 @@ export interface ParsedInvoiceData {
   readonly prepaidAmount: number | null
   readonly lines: readonly ParsedLine[]
   /** BT-6, when VAT is also accounted in another currency; also in `stated.vatAccountingCurrency`. */
-  readonly taxCurrency?: string
+  readonly taxCurrency?: string | null
   /** BT-111, in `taxCurrency`; the exact decimals are in `stated.vatTotalInAccountingCurrency`. */
-  readonly vatTotalInTaxCurrency?: number
+  readonly vatTotalInTaxCurrency?: number | null
   /**
    * What the document says that only France asks of an invoice: its cadre de
    * facturation (BT-23), its coded notes, its single taxable person. Present
    * for an invoice the service reads as French, with the profile `france`;
    * absent from every other answer, a German invoice's included.
    */
-  readonly france?: ParsedFrance
+  readonly france?: ParsedFrance | null
 }
 
 /**
@@ -1043,44 +1045,47 @@ export interface ParsedInvoiceData {
 type Open<Known extends string> = Known | (string & {})
 
 /**
- * {@link FranceInput} as a document holds it. The recipient and the operation
- * are null where the document does not say; the flags are always present, and
- * the other parts are left out where the document has none.
+ * {@link FranceInput} as a document holds it. Every part may be absent or null:
+ * what the service leaves out, or the document does not say, is not a failure,
+ * and a part a later service adds is kept as it was sent. The values of the
+ * three closed lists come through as text whatever they are. A part of the
+ * wrong type is read as absent, never as a reason to refuse the result.
  */
 export interface ParsedFrance {
   /** Who the invoice is for. */
-  readonly recipient: Open<FranceRecipient> | null
+  readonly recipient?: Open<FranceRecipient> | null
   /** The letter of BT-23. */
-  readonly operation: Open<FranceOperation> | null
+  readonly operation?: Open<FranceOperation> | null
   /** The digit of BT-23. */
-  readonly stage?: Open<FranceStage>
+  readonly stage?: Open<FranceStage> | null
   /** BT-8. */
-  readonly vatOnDebits: boolean
+  readonly vatOnDebits?: boolean | null
   /** BT-121 `VATEX-FR-FRANCHISE`. */
-  readonly vatFranchise: boolean
+  readonly vatFranchise?: boolean | null
   /** The note AAB. */
-  readonly discountTerms?: string
+  readonly discountTerms?: string | null
   /** The note PMD. */
-  readonly latePenalty?: string
+  readonly latePenalty?: string | null
   /** The note PMT. */
-  readonly recoveryFee?: string
+  readonly recoveryFee?: string | null
   /** BT-46 under scheme "0224". */
-  readonly serviceCode?: string
+  readonly serviceCode?: string | null
   /** BG-11, and the seller's identifier under scheme "0231". */
-  readonly singleTaxablePerson?: ParsedSingleTaxablePerson
+  readonly singleTaxablePerson?: ParsedSingleTaxablePerson | null
   /** The address the buyer is billed at, when it is not its own: EN 16931 has no term for it, so a document has none. */
-  readonly billingAddress?: ParsedAddress
+  readonly billingAddress?: Partial<ParsedAddress> | null
 }
 
+/** BG-11, read as leniently as {@link ParsedFrance}: every part may be absent or null. */
 export interface ParsedSingleTaxablePerson {
   /** The seller's identifier under scheme "0231". */
-  readonly memberId: string | null
+  readonly memberId?: string | null
   /** BT-62. */
-  readonly name: string | null
+  readonly name?: string | null
   /** BT-63. */
-  readonly vatId: string | null
+  readonly vatId?: string | null
   /** BG-12. */
-  readonly address: ParsedAddress | null
+  readonly address?: Partial<ParsedAddress> | null
 }
 
 export interface ParsedPrecedingInvoice {
@@ -1113,8 +1118,8 @@ export interface ParsedAttachment {
 export interface ParsedParty {
   readonly name: string | null
   readonly identifier: string | null
-  /** BT-29-1 / BT-46-1, the ISO 6523 ICD of `identifier`; left out where the document has none. */
-  readonly identifierScheme?: string
+  /** BT-29-1 / BT-46-1, the ISO 6523 ICD of `identifier`; absent or null where the document has none. */
+  readonly identifierScheme?: string | null
   readonly vatId: string | null
   readonly taxNumber: string | null
   readonly electronicAddress: string | null
@@ -2006,34 +2011,88 @@ const isParty: Guard<ParsedParty> = shape(
     registrationIdScheme: text,
     legalInformation: text,
   },
-  { identifierScheme: isString },
+  { identifierScheme: text },
 )
 
-// What France adds. The values of its three closed lists are read as text, not
-// checked against the list: a value the service adds later must not cost the
-// result, any more than a profile does.
-const isFrance: Guard<ParsedFrance> = shape(
-  {
-    recipient: text,
-    operation: text,
-    vatOnDebits: isBoolean,
-    vatFranchise: isBoolean,
-  },
-  {
-    stage: isString,
-    discountTerms: isString,
-    latePenalty: isString,
-    recoveryFee: isString,
-    serviceCode: isString,
-    singleTaxablePerson: shape({
-      memberId: text,
-      name: text,
-      vatId: text,
-      address: nullable(isAddress),
-    }),
-    billingAddress: isAddress,
-  },
+// What France adds, and the general fields that came with it, are read
+// leniently: the service may leave a part out, send it as null, or send a part
+// or a value of a list this version has not met, and none of that may cost the
+// result — the plan for this version is that a later API never breaks an
+// installed client. So every part is optional and nullable, the values of the
+// closed lists are plain text, and extra fields stay as they came. The one
+// thing a part cannot be is of the wrong type: such a part is read as absent
+// (see `tidyInvoice`, which runs before the strict guard of the rest).
+const isLenientAddress = shape({}, { street: text, city: text, postcode: text, country: text })
+
+const franceParts = {
+  recipient: text,
+  operation: text,
+  stage: text,
+  vatOnDebits: nullable(isBoolean),
+  vatFranchise: nullable(isBoolean),
+  discountTerms: text,
+  latePenalty: text,
+  recoveryFee: text,
+  serviceCode: text,
+  singleTaxablePerson: nullable(
+    shape({}, { memberId: text, name: text, vatId: text, address: nullable(isLenientAddress) }),
+  ),
+  billingAddress: nullable(isLenientAddress),
+}
+
+const isFrance: Guard<ParsedFrance> = shape({}, franceParts)
+
+/** What becomes of one field of a payload: itself, tidied, or `undefined` — left out. */
+type Tidy = (value: unknown) => unknown
+
+function keeping(guard: Guard<unknown>): Tidy {
+  return (value) => (guard(value) ? value : undefined)
+}
+
+/**
+ * A record tidied field by field, as `fields` say; a field they do not name,
+ * an unknown one included, stays as it came. A value that is no record is
+ * returned as it is.
+ */
+function tidyRecord(fields: Readonly<Record<string, Tidy>>): Tidy {
+  const tidies = new Map(Object.entries(fields))
+  return (value) => {
+    if (!isRecord(value)) {
+      return value
+    }
+    return Object.fromEntries(
+      Object.entries(value).flatMap<[string, unknown]>(([key, entry]) => {
+        const tidy = tidies.get(key)
+        const tidied = tidy === undefined ? entry : tidy(entry)
+        return tidied === undefined ? [] : [[key, tidied]]
+      }),
+    )
+  }
+}
+
+/** Null or a record, tidied; anything else is left out. */
+function orLeftOut(tidy: Tidy): Tidy {
+  return (value) => (value === null || isRecord(value) ? tidy(value) : undefined)
+}
+
+const tidyFrance = tidyRecord(
+  Object.fromEntries(Object.entries(franceParts).map(([key, guard]) => [key, keeping(guard)])),
 )
+
+const tidyParty = tidyRecord({ identifierScheme: keeping(text) })
+
+/**
+ * The invoice of a parse answer, with the fields that came after the first
+ * release read as absent where they are of a type this version cannot read. The
+ * fields of the first release are left as they came, for the guard to refuse.
+ */
+const tidyInvoice = tidyRecord({
+  taxCurrency: keeping(text),
+  vatTotalInTaxCurrency: keeping(amount),
+  france: orLeftOut(tidyFrance),
+  seller: tidyParty,
+  buyer: tidyParty,
+})
 
 const isPayment: Guard<ParsedPayment> = shape({
   meansCode: text,
@@ -2132,9 +2191,9 @@ const isInvoiceData: Guard<ParsedInvoiceData> = shape(
     lines: listOf(isLine),
   },
   {
-    taxCurrency: isString,
-    vatTotalInTaxCurrency: isFiniteNumber,
-    france: isFrance,
+    taxCurrency: text,
+    vatTotalInTaxCurrency: amount,
+    france: nullable(isFrance),
   },
 )
 
@@ -2212,7 +2271,8 @@ function parseParseResult(value: unknown): ParseResult | null {
     return null
   }
   const { syntax, documentKind, source, specificationId, businessProcess } = value
-  const { invoice, stated, notMapped } = value
+  const { stated, notMapped } = value
+  const invoice = tidyInvoice(value['invoice'])
   const profile = parseProfile(value['profile'])
   if (
     (syntax !== 'ubl' && syntax !== 'cii') ||
