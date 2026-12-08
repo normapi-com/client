@@ -217,8 +217,9 @@ scheme belong to every profile. A mistake in the request that the French rules
 would refuse is a 400 whose `detail` names the field.
 
 In a ZUGFeRD PDF the profile is EN 16931 and the page is in French;
-`pdfLanguage: 'de'` gives it in German, and `pdfLanguage: 'fr'` in French under
-any profile. The option is sent only when you give it. For `syntax: 'ubl'` and
+`pdfLanguage: 'de'` gives it in German, `pdfLanguage: 'en'` in English, and
+`pdfLanguage: 'fr'` in French under any profile. The French legal mentions stay
+French on every page. The option is sent only when you give it. For `syntax: 'ubl'` and
 `'cii'` there is no page: the service ignores it and names it in
 `ignoredFields`.
 
@@ -282,6 +283,21 @@ await writeFile('rechnung.pdf', pdf)
 The embedded invoice is an XRechnung; `{ profile: 'en16931' }` makes the PDF a
 ZUGFeRD EN 16931 hybrid for a business recipient, and `{ profile: 'france' }`
 one for a seller in France, with its page in French.
+
+### The page's language: `pdfLanguage`
+
+The page is German, and French under `profile: 'france'`. `pdfLanguage: 'en'`
+prints it in English: the labels, dates as `08 Dec 2026` and amounts as
+`1,234.56`. `'de'` and `'fr'` choose the other two. The embedded XML is the
+same in every language.
+
+```ts
+const { pdf } = await generateInvoicePdf(invoiceData, {
+  profile: 'en16931',
+  pdfLanguage: 'en',
+  apiKey: process.env.NORMAPI_API_KEY,
+})
+```
 
 ### Your letterhead: `letterhead: 'none'`
 

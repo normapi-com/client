@@ -22,14 +22,17 @@ export const profiles: readonly Profile[] = ['xrechnung', 'en16931', 'france']
 // @ts-expect-error a profile the service does not write
 export const unknownProfile: Profile = 'austria'
 
-export const languages: readonly PdfLanguage[] = ['de', 'fr']
-// @ts-expect-error the page is German or French
-export const english: PdfLanguage = 'en'
+export const languages: readonly PdfLanguage[] = ['de', 'en', 'fr']
+// @ts-expect-error the page is German, English or French
+export const italian: PdfLanguage = 'it'
+// @ts-expect-error the two letters, in lower case
+export const britishEnglish: PdfLanguage = 'en-GB'
 
 export const pdfOptions: GeneratePdfOptions = { profile: 'france', pdfLanguage: 'fr' }
 export const xmlOptions: GenerateOptions = { syntax: 'cii', profile: 'france', pdfLanguage: 'de' }
-// @ts-expect-error the page is German or French
 export const englishPage: GeneratePdfOptions = { pdfLanguage: 'en' }
+// @ts-expect-error the page is German, English or French
+export const italianPage: GeneratePdfOptions = { pdfLanguage: 'it' }
 // @ts-expect-error a profile the service does not write
 export const unknownProfileOption: GenerateOptions = { profile: 'austria' }
 

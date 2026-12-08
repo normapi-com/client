@@ -282,7 +282,7 @@ export interface RuleInfo {
 export type Profile = 'xrechnung' | 'en16931' | 'france'
 
 /** The language of the page of a ZUGFeRD PDF: its words, dates and numbers. */
-export type PdfLanguage = 'de' | 'fr'
+export type PdfLanguage = 'de' | 'en' | 'fr'
 
 export interface GenerateOptions {
   /** Output syntax: UBL (default) or UN/CEFACT CII. */
@@ -740,10 +740,11 @@ export interface GeneratePdfOptions {
    * The language of the page: its words, dates and numbers. French under
    * `profile: 'france'` and German under every other profile when absent — the
    * seller's country does not decide, so a French seller's XRechnung keeps its
-   * German page. The language changes the words only: the French legal mentions
-   * of a `france` invoice stand in French on a German page too, with German
-   * labels around them. A value other than `'de'` or `'fr'` is a 400 naming
-   * `pdfLanguage`. Sent only when given.
+   * German page. `'en'` prints it in English, with dates as `08 Dec 2026` and
+   * amounts as `1,234.56`. The language changes the words only: the French
+   * legal mentions of a `france` invoice stand in French on a German or English
+   * page too, with that page's labels around them. A value other than `'de'`,
+   * `'en'` or `'fr'` is a 400 naming `pdfLanguage`. Sent only when given.
    */
   readonly pdfLanguage?: PdfLanguage
   /**

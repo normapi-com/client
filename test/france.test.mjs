@@ -411,6 +411,7 @@ describe('generating a French invoice', () => {
     await generateInvoicePdf(request, { fetch, profile: 'france', pdfLanguage: 'fr', letterhead: 'none' })
     await new Normapi({ fetch }).generateInvoicePdf(request, { profile: 'france' })
     await new Normapi({ fetch }).generateInvoicePdf(request, { pdfLanguage: 'fr' })
+    await generateInvoicePdf(request, { fetch, profile: 'en16931', pdfLanguage: 'en' })
 
     assert.equal(
       calls[0].url,
@@ -422,6 +423,10 @@ describe('generating a French invoice', () => {
     )
     assert.equal(calls[2].url, 'https://api.normapi.de/v1/invoices?syntax=zugferd&profile=france')
     assert.equal(calls[3].url, 'https://api.normapi.de/v1/invoices?syntax=zugferd&pdfLanguage=fr')
+    assert.equal(
+      calls[4].url,
+      'https://api.normapi.de/v1/invoices?syntax=zugferd&profile=en16931&pdfLanguage=en',
+    )
   })
 
   it('sends pdfLanguage with the XML too, and reports it where the service ignored it', async () => {
