@@ -3,9 +3,13 @@
 // fetch is the only thing replaced: it is the network. The bodies it answers
 // with are real responses of POST /v1/parse — the sample library's credit
 // note, direct debit, card payment, discounts, freight, delivery address,
-// attachment and article numbers, the KoSIT sample with its verdict, and a
-// ZUGFeRD PDF — captured from the service, so the shape checked here is the
-// one it sends.
+// attachment and article numbers, the KoSIT sample with its verdict, a
+// ZUGFeRD PDF, and the sample library's first invoice with every term added on
+// 14 December 2026 (carried-fields-ubl: coded notes, the order, tender, object
+// and accounting references, payee, tax representative, a second seller
+// identifier and payee account, address lines, and a line's attribute, origin
+// and classification) — captured from the service, so the shape checked here
+// is the one it sends.
 
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -141,6 +145,98 @@ describe('parse', () => {
     const result = await new Normapi({ fetch }).parse('<Invoice/>')
 
     assert.equal(result.invoice.lines[0].name, body.invoice.lines[0].name)
+  })
+
+  it('reads the terms generation carries since 0.13', async () => {
+    const { fetch } = answering(200, responses['carried-fields-ubl'])
+
+    const { invoice, notMapped } = await new Normapi({ fetch }).parse('<Invoice/>')
+
+    assert.match(invoice.note, /^Fiktive Beispielrechnung/)
+    assert.deepEqual(
+      invoice.notes.map((note) => note.subjectCode),
+      ['AAI', 'REG'],
+    )
+    assert.equal(invoice.salesOrderReference, 'AB-4711')
+    assert.equal(invoice.tenderReference, 'LOS-3')
+    assert.equal(invoice.invoicedObject, 'ZAEHLER-0815')
+    assert.equal(invoice.invoicedObjectScheme, 'AAA')
+    assert.equal(invoice.buyerAccountingReference, 'KST-4711')
+    assert.deepEqual(invoice.payee, {
+      name: 'Beispiel Factoring GmbH',
+      identifier: '4000001000012',
+      identifierScheme: '0088',
+      registrationId: 'HRB 98765',
+    })
+    assert.equal(invoice.taxRepresentative.vatId, 'DE987654321')
+    assert.equal(invoice.taxRepresentative.address.city, 'Köln')
+    assert.deepEqual(invoice.seller.additionalIdentifiers, [{ id: '123456789', scheme: '0060' }])
+    assert.equal(invoice.seller.address.line2, 'Hinterhaus, 2. OG')
+    assert.equal(invoice.seller.address.line3, 'Zugang über den Hof')
+    assert.equal(invoice.seller.address.countrySubdivision, 'Berlin')
+    assert.deepEqual(invoice.payment.additionalAccounts, [
+      { iban: 'DE02120300000000202051', accountName: 'Beispiel Factoring GmbH' },
+    ])
+    assert.deepEqual(invoice.lines[0].attributes, [{ name: 'Abrechnung', value: 'nach Aufwand' }])
+    assert.equal(invoice.lines[0].originCountry, 'DE')
+    assert.deepEqual(invoice.lines[0].classifications, [
+      { code: '81111500', scheme: 'TST', version: '19.0501' },
+    ])
+    // The stated line net stays with the stated amounts: generation would compute it.
+    assert.equal('netAmount' in invoice.lines[0], false)
+    assert.deepEqual(notMapped, [])
+  })
+
+  it('reads a later term of the wrong type as absent, and the rest as ever', async () => {
+    const body = altered(responses['carried-fields-ubl'], (r) => {
+      r.invoice.notes = 'AAI'
+      r.invoice.salesOrderReference = 4711
+      r.invoice.payee = 'Beispiel Factoring GmbH'
+      r.invoice.taxRepresentative = { name: 'Steuervertretung Muster GmbH' }
+      r.invoice.seller.additionalIdentifiers = [{ id: 123456789 }]
+      r.invoice.seller.address.line2 = 2
+      r.invoice.payment.additionalAccounts = {}
+      r.invoice.lines[0].attributes = 'nach Aufwand'
+      r.invoice.lines[0].classifications = [{ code: '81111500' }]
+      r.invoice.lines[0].originCountry = 49
+      r.invoice.lines[0].netAmount = '2280.00'
+    })
+    const { fetch } = answering(200, body)
+
+    const { invoice } = await new Normapi({ fetch }).parse('<Invoice/>')
+
+    for (const field of ['notes', 'salesOrderReference', 'payee', 'taxRepresentative']) {
+      assert.equal(field in invoice, false, field)
+    }
+    assert.equal('additionalIdentifiers' in invoice.seller, false)
+    assert.equal('line2' in invoice.seller.address, false)
+    assert.equal('additionalAccounts' in invoice.payment, false)
+    for (const field of ['attributes', 'classifications', 'originCountry', 'netAmount']) {
+      assert.equal(field in invoice.lines[0], false, field)
+    }
+    assert.equal(invoice.tenderReference, 'LOS-3')
+    assert.equal(invoice.seller.address.line3, 'Zugang über den Hof')
+    assert.equal(invoice.lines[0].name, 'Softwareentwicklung ERP-Schnittstelle')
+  })
+
+  it('reads an address line of the wrong type as absent wherever the address is', async () => {
+    const body = altered(responses['carried-fields-ubl'], (r) => {
+      r.invoice.taxRepresentative.address.countrySubdivision = ['NRW']
+      r.invoice.deliverTo = {
+        name: 'Lager Nord',
+        locationId: null,
+        locationIdScheme: null,
+        address: { street: null, city: 'Kiel', postcode: '24103', country: 'DE', line3: 3 },
+      }
+    })
+    const { fetch } = answering(200, body)
+
+    const { invoice } = await new Normapi({ fetch }).parse('<Invoice/>')
+
+    assert.equal(invoice.taxRepresentative.name, 'Steuervertretung Muster GmbH')
+    assert.equal('countrySubdivision' in invoice.taxRepresentative.address, false)
+    assert.equal(invoice.deliverTo.address.city, 'Kiel')
+    assert.equal('line3' in invoice.deliverTo.address, false)
   })
 
   it('passes on why a document is no invoice', async () => {

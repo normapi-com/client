@@ -7,8 +7,11 @@ import type {
   GenerateOptions,
   GeneratePdfOptions,
   InvoiceInput,
+  LineInput,
   ParseResult,
   ParsedFrance,
+  ParsedNote,
+  ParsedTaxRepresentative,
   PartyInput,
   PdfLanguage,
   Profile,
@@ -75,8 +78,8 @@ export const partial: FranceInput = { recipient: 'business', operation: 'goods',
 export const debits: FranceInput = { recipient: 'business', operation: 'services', vatOnDebits: 'yes' }
 // @ts-expect-error a single taxable person has an address
 export const noAddress: SingleTaxablePersonInput = { memberId: '1', name: 'G', vatId: 'FR1' }
-// @ts-expect-error the billing address is an address: it has a city
-export const noCity: FranceInput = { recipient: 'business', operation: 'goods', billingAddress: { postcode: '1', country: 'FR' } }
+// @ts-expect-error the billing address is an address: it has a country
+export const noCountry: FranceInput = { recipient: 'business', operation: 'goods', billingAddress: { city: 'Bordeaux', postcode: '33000' } }
 
 // The general fields, for every profile: the identifier scheme, BT-6 and BT-111.
 
@@ -149,3 +152,94 @@ export const numericProfile: number | null = result.profile
 // What was read goes back to generation as it is.
 
 export const backAgain: Parameters<typeof generateInvoice>[0] = result.invoice
+
+// The terms generation carries since the API of 14 December 2026 (0.13), and the stated VAT
+// of 2 December: every one optional, for every profile.
+
+export const software: LineInput = {
+  name: 'Softwareentwicklung',
+  quantity: 24,
+  unit: 'HUR',
+  unitPrice: '95.00',
+  vatCategory: 'S',
+  vatRate: 19,
+  netAmount: '2280.00',
+  originCountry: 'DE',
+  attributes: [{ name: 'Abrechnung', value: 'nach Aufwand' }],
+  classifications: [{ code: '81111500', scheme: 'TST', version: '19.0501' }, { code: '8471', scheme: 'HS' }],
+}
+
+export const carried: InvoiceInput = {
+  invoiceNumber: 'RE-2026-9001',
+  issueDate: '2026-12-17',
+  currency: 'EUR',
+  salesOrderReference: 'AB-4711',
+  tenderReference: 'LOS-3',
+  invoicedObject: 'ZAEHLER-0815',
+  invoicedObjectScheme: 'AAA',
+  buyerAccountingReference: 'KST-4711',
+  note: 'Fiktive Beispielrechnung',
+  notes: [{ text: 'Lieferung in zwei Teilen.', subjectCode: 'AAI' }, { text: 'Ohne Code' }],
+  seller: {
+    name: 'Muster Software GmbH',
+    identifier: '4000001000005',
+    identifierScheme: '0088',
+    additionalIdentifiers: [{ id: '123456789', scheme: '0060' }, { id: 'K-77' }],
+    address: {
+      street: 'Beispielstraße 12',
+      line2: 'Hinterhaus, 2. OG',
+      line3: 'Zugang über den Hof',
+      city: 'Berlin',
+      postcode: '10115',
+      countrySubdivision: 'Berlin',
+      country: 'DE',
+    },
+  },
+  buyer: { name: 'Beispiel Handel AG', address: { country: 'DE' } },
+  payee: { name: 'Beispiel Factoring GmbH', identifier: '4000001000012', identifierScheme: '0088', registrationId: 'HRB 98765' },
+  taxRepresentative: { name: 'Steuervertretung Muster GmbH', vatId: 'DE987654321', address: { city: 'Köln', country: 'DE' } },
+  payment: {
+    meansCode: '58',
+    iban: 'DE17100500000123456789',
+    additionalAccounts: [{ iban: 'DE02120300000000202051', accountName: 'Beispiel Factoring GmbH', bic: 'BELADEBEXXX' }],
+  },
+  vatBreakdown: [{ category: 'S', rate: 19, vatAmount: '558.60' }],
+  lines: [software],
+}
+
+// EN 16931 asks for no payment (an invoice already settled) and of an address only its country.
+const { payment: _payment, ...unpaid } = carried
+export const settled: InvoiceInput = unpaid
+// @ts-expect-error an address has its country
+export const noAddressCountry: PartyInput = { name: 'Beispiel Handel AG', address: { city: 'Hamburg' } }
+// @ts-expect-error a note has its text
+export const codeAlone: InvoiceInput = { ...carried, notes: [{ subjectCode: 'AAI' }] }
+// @ts-expect-error a payee has a name
+export const namelessPayee: InvoiceInput = { ...carried, payee: { identifier: '4000001000012' } }
+// @ts-expect-error a tax representative has a VAT id
+export const noRepresentativeVat: InvoiceInput = { ...carried, taxRepresentative: { name: 'S', address: { country: 'DE' } } }
+// @ts-expect-error a further account has its IBAN
+export const noIban: InvoiceInput = { ...carried, payment: { meansCode: '58', additionalAccounts: [{ bic: 'BELADEBEXXX' }] } }
+// @ts-expect-error a classification names its scheme
+export const schemeless: LineInput = { ...software, classifications: [{ code: '8471' }] }
+// @ts-expect-error a stated VAT amount names the group it is for
+export const groupless: InvoiceInput = { ...carried, vatBreakdown: [{ vatAmount: 1 }] }
+
+// The same terms as a parse result reads them: absent where the document has none.
+
+export const notes: readonly ParsedNote[] | null | undefined = result.invoice.notes
+export const subject: string | null | undefined = result.invoice.notes?.[0]?.subjectCode
+export const salesOrder: string | null | undefined = result.invoice.salesOrderReference
+export const accounting: string | null | undefined = result.invoice.buyerAccountingReference
+export const payeeName: string | undefined = result.invoice.payee?.name
+export const representative: ParsedTaxRepresentative | null | undefined = result.invoice.taxRepresentative
+export const representativeCity: string | null | undefined = result.invoice.taxRepresentative?.address.city
+export const furtherId: string | undefined = result.invoice.seller?.additionalIdentifiers?.[0]?.id
+export const line2: string | null | undefined = result.invoice.seller?.address?.line2
+export const furtherIban: string | undefined = result.invoice.payment?.additionalAccounts?.[0]?.iban
+export const origin: string | null | undefined = result.invoice.lines[0]?.originCountry
+export const classScheme: string | undefined = result.invoice.lines[0]?.classifications?.[0]?.scheme
+export const attribute: string | undefined = result.invoice.lines[0]?.attributes?.[0]?.value
+export const lineNet: number | null | undefined = result.invoice.lines[0]?.netAmount
+// @ts-expect-error a note's text is text
+export const numericNote: number | undefined = result.invoice.notes?.[0]?.text

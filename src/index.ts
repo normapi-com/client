@@ -349,13 +349,51 @@ export interface InvoiceInput {
   readonly projectReference?: string
   /** BT-16, the delivery note (Lieferschein). */
   readonly despatchAdviceReference?: string
+  /**
+   * BT-14, the seller's own order number — the order confirmation. UBL writes it
+   * beside the buyer's order number, and `NA` there when `orderReference` is absent.
+   */
+  readonly salesOrderReference?: string
+  /** BT-17, the tender or lot the invoice belongs to. */
+  readonly tenderReference?: string
+  /** BT-18, what is billed, by its number — a meter, a subscription, a vehicle. */
+  readonly invoicedObject?: string
+  /**
+   * BT-18-1, the UNTDID 1153 code of `invoicedObject`, e.g. "AAA". Only with an
+   * `invoicedObject`: alone it is a 400.
+   */
+  readonly invoicedObjectScheme?: string
+  /** BT-19, where the buyer books the invoice — a cost centre, an account. */
+  readonly buyerAccountingReference?: string
   /** BG-24, supporting documents: at most 20, their files 3 MB together. */
   readonly attachments?: readonly AttachmentInput[]
-  /** BT-22. */
+  /** BT-22, the first note, which has no subject code (BT-21); a note with one goes in `notes`. */
   readonly note?: string
+  /**
+   * BG-1, further notes after `note`, each with what it is about; at most 50.
+   * With `profile: 'france'` none may have the subject code PMT, PMD, AAB, BAR,
+   * ADN or TXD: the `france` object writes those notes, and one here is a 400.
+   */
+  readonly notes?: readonly NoteInput[]
   readonly seller: PartyInput
   readonly buyer: PartyInput
-  readonly payment: PaymentInput
+  /**
+   * BG-10, who is paid when it is not the seller — a factoring company that
+   * bought the claim. The ZUGFeRD page names it above the bank account.
+   */
+  readonly payee?: PayeeInput
+  /**
+   * BG-11, the seller's tax representative. With `profile: 'france'` it takes
+   * the place {@link FranceInput.singleTaxablePerson} would: the two together
+   * are a 400.
+   */
+  readonly taxRepresentative?: TaxRepresentativeInput
+  /**
+   * BG-16. Required by XRechnung (BR-DE-1): without it an XRechnung is a 422.
+   * With `profile: 'en16931'` it may be left out, for an invoice already paid or
+   * settled another way.
+   */
+  readonly payment?: PaymentInput
   /** BT-20. */
   readonly paymentTerms?: string
   /** BG-20, allowances on the whole document. */
@@ -365,6 +403,14 @@ export interface InvoiceInput {
   /** BT-113, already paid; the amount due is the total less this. */
   readonly prepaidAmount?: number | string
   readonly lines: readonly LineInput[]
+  /**
+   * The VAT you charged per VAT category and rate (BT-117), in place of the
+   * computed round2(taxable × rate / 100), under every profile; at most 100.
+   * Every entry needs a line, allowance or charge in its group; a group without
+   * an entry keeps the computed amount. Leaving it out, or sending an empty
+   * list, changes nothing. See {@link StatedVatInput} for what is refused.
+   */
+  readonly vatBreakdown?: readonly StatedVatInput[]
   /**
    * BT-6, the currency the VAT is accounted in when it is not the invoice's
    * `currency`, ISO 4217: French law lets an invoice be in any currency if its
@@ -394,6 +440,61 @@ export interface PrecedingInvoiceInput {
   readonly number: string
   /** BT-26, as YYYY-MM-DD. */
   readonly issueDate?: string
+}
+
+/** BG-1, one note. */
+export interface NoteInput {
+  /** BT-22. */
+  readonly text: string
+  /**
+   * BT-21, UNTDID 4451: "AAI" general information, "REG" regulatory
+   * information, "ABL" legal information. UBL writes it as `#CODE#` at the
+   * start of the note.
+   */
+  readonly subjectCode?: string
+}
+
+/** BG-10, the payee when it is not the seller. */
+export interface PayeeInput {
+  /** BT-59. */
+  readonly name: string
+  /** BT-60. */
+  readonly identifier?: string
+  /** BT-60-1, the ISO 6523 ICD of `identifier`. Only with an `identifier`. */
+  readonly identifierScheme?: string
+  /** BT-61, the register entry. */
+  readonly registrationId?: string
+  /** BT-61-1, the ISO 6523 ICD of `registrationId`. Only with a `registrationId`. */
+  readonly registrationIdScheme?: string
+}
+
+/** BG-11, the seller's tax representative. */
+export interface TaxRepresentativeInput {
+  /** BT-62. */
+  readonly name: string
+  /** BT-63. */
+  readonly vatId: string
+  /** BG-12. */
+  readonly address: AddressInput
+}
+
+/**
+ * One entry of {@link InvoiceInput.vatBreakdown}: the VAT charged on one VAT
+ * category and rate. The service refuses it with a 400 naming the field when
+ * the category is not one of the nine (`vatBreakdown[i].category`); the rate
+ * has more than two decimals (`vatBreakdown[i].rate`); the group has no line,
+ * allowance or charge, or is stated twice (`vatBreakdown[i]`); the amount has
+ * more than two decimals, is not 0 for Z, E, AE, K, G or O, is 1.00 or more
+ * away from the computed amount (BR-S-09 and its siblings), or has the
+ * opposite sign (`vatBreakdown[i].vatAmount`).
+ */
+export interface StatedVatInput {
+  /** BT-118 of the group this states. */
+  readonly category: 'S' | 'Z' | 'E' | 'AE' | 'K' | 'G' | 'O' | 'L' | 'M'
+  /** BT-119 of the group, percent, two decimals at most; 20 and "20.00" are one rate. */
+  readonly rate: number | string
+  /** BT-117, the VAT charged on the group, two decimals at most. */
+  readonly vatAmount: number | string
 }
 
 /** Either end may stand alone (BR-CO-19, BR-CO-20). */
@@ -495,13 +596,42 @@ export interface PartyInput {
    * § 35a GmbHG wants on business letters.
    */
   readonly legalInformation?: string
+  /**
+   * The seller's further identifiers, after `identifier` (BT-29 repeats); at
+   * most 10. The buyer has one (BT-46): on the buyer it is a 400.
+   */
+  readonly additionalIdentifiers?: readonly IdentifierInput[]
 }
 
+/** One more identifier of the seller (BT-29 repeats). */
+export interface IdentifierInput {
+  /** BT-29. */
+  readonly id: string
+  /** BT-29-1, the ISO 6523 ICD of `id`, e.g. "0088" for a GLN. */
+  readonly scheme?: string
+}
+
+/**
+ * A postal address: the seller's (BG-5), the buyer's (BG-8), the tax
+ * representative's (BG-12) or the delivery's (BG-15). EN 16931 requires only
+ * the country. XRechnung requires city and postcode on the seller and the
+ * buyer (BR-DE-3/4, BR-DE-8/9), and on a delivery address that is given
+ * (BR-DE-10/11); without them an XRechnung is a 422.
+ */
 export interface AddressInput {
+  /** BT-35 / BT-50 / BT-64 / BT-75, the first address line. */
   readonly street?: string
-  readonly city: string
-  readonly postcode: string
-  /** ISO 3166-1 alpha-2, e.g. "DE". */
+  /** BT-36 / BT-51 / BT-65 / BT-76, a second line — a building, a floor. */
+  readonly line2?: string
+  /** BT-162 / BT-163 / BT-164 / BT-165, a third line. */
+  readonly line3?: string
+  /** BT-37 / BT-52 / BT-66 / BT-77. */
+  readonly city?: string
+  /** BT-38 / BT-53 / BT-67 / BT-78. */
+  readonly postcode?: string
+  /** BT-39 / BT-54 / BT-68 / BT-79, a region or state, e.g. "Bayern". */
+  readonly countrySubdivision?: string
+  /** BT-40 / BT-55 / BT-69 / BT-80, ISO 3166-1 alpha-2, e.g. "DE". */
   readonly country: string
 }
 
@@ -534,6 +664,21 @@ export interface PaymentInput {
   readonly card?: CardInput
   /** BG-19, with means 59; leave out the payee IBAN (BR-DE-25-b). */
   readonly directDebit?: DirectDebitInput
+  /**
+   * Further payee accounts (BG-17), under the same `meansCode`; at most 10. Each
+   * is written as payment means of its own, with the same code.
+   */
+  readonly additionalAccounts?: readonly AccountInput[]
+}
+
+/** BG-17, one more account the payer may pay into. */
+export interface AccountInput {
+  /** BT-84. */
+  readonly iban: string
+  /** BT-85. */
+  readonly accountName?: string
+  /** BT-86. */
+  readonly bic?: string
 }
 
 export interface CardInput {
@@ -595,6 +740,39 @@ export interface LineInput {
   readonly listPrice?: number | string
   /** BT-149, how many units `unitPrice` and `listPrice` are for — 100 for a price per hundred. */
   readonly baseQuantity?: number | string
+  /** BG-32, the item's attributes — a colour, a size, an edition; at most 50. */
+  readonly attributes?: readonly AttributeInput[]
+  /** BT-159, where the item comes from, ISO 3166-1 alpha-2. */
+  readonly originCountry?: string
+  /** BT-158, the item's class in one or more schemes; at most 10. */
+  readonly classifications?: readonly ClassificationInput[]
+  /**
+   * BT-131 as the seller states it, two decimals at most: written in place of
+   * quantity × unit price ÷ base quantity less the line's allowances plus its
+   * charges, and summed into the totals. For keeping another program's line
+   * net, rounded its own way; XRechnung warns beyond 0.02 of difference from
+   * the line's own figures (PEPPOL-EN16931-R120) and refuses nothing for it.
+   * A parse result leaves it out: the stated net is in `stated.lines[i].netAmount`.
+   */
+  readonly netAmount?: number | string
+}
+
+/** BG-32, one attribute of an item. */
+export interface AttributeInput {
+  /** BT-160, e.g. "Farbe". */
+  readonly name: string
+  /** BT-161, e.g. "Blau". */
+  readonly value: string
+}
+
+/** BT-158, the item's class in one scheme. */
+export interface ClassificationInput {
+  /** BT-158, e.g. "43232408". */
+  readonly code: string
+  /** BT-158-1, UNTDID 7143: "TST" for UNSPSC, "IB" for an ISBN, "HS" for the customs tariff. */
+  readonly scheme: string
+  /** BT-158-2, the scheme's version. */
+  readonly version?: string
 }
 
 /**
@@ -905,12 +1083,13 @@ export interface ParseSource {
 
 /**
  * A value of the document that the result does not carry: one the invoice
- * shape has no place for (an item classification, the payee), one that cannot
- * be read as what it should be (a date that is no date), or a repetition of
- * something the shape holds once — the first is read, the rest listed here.
+ * shape has no place for (a line's accounting reference, a buyer's legal form),
+ * one that cannot be read as what it should be (a date that is no date), or a
+ * repetition of something the shape holds once — the first is read, the rest
+ * listed here.
  */
 export interface NotMappedValue {
-  /** Where, without positions: `/Invoice/cac:InvoiceLine/cac:Item/cac:CommodityClassification/cbc:ItemClassificationCode`. */
+  /** Where, without positions: `/Invoice/cac:InvoiceLine/cbc:AccountingCost`. */
   readonly path: string
   /** How often — once per line for a line-level element. */
   readonly count: number
@@ -995,9 +1174,12 @@ export interface StatedAdjustment {
  *
  * The fields that came after the first release may be absent or null where the
  * document has none: `france`, `taxCurrency` and `vatTotalInTaxCurrency` here,
- * and a party's `identifierScheme`. A German invoice has no `france`. They are
- * read leniently: one of the wrong type is read as absent, and never costs you
- * the result.
+ * and a party's `identifierScheme`; since 0.13 the notes, references, payee and
+ * tax representative here, a party's `additionalIdentifiers`, an address's
+ * `line2`, `line3` and `countrySubdivision`, the payment's `additionalAccounts`,
+ * and a line's `attributes`, `originCountry`, `classifications` and `netAmount`.
+ * A German invoice has no `france`. They are read leniently: one of the wrong
+ * type is read as absent, and never costs you the result.
  */
 export interface ParsedInvoiceData {
   readonly invoiceNumber: string | null
@@ -1015,10 +1197,30 @@ export interface ParsedInvoiceData {
   readonly contractReference: string | null
   readonly projectReference: string | null
   readonly despatchAdviceReference: string | null
+  /** BT-14. */
+  readonly salesOrderReference?: string | null
+  /** BT-17. */
+  readonly tenderReference?: string | null
+  /** BT-18. */
+  readonly invoicedObject?: string | null
+  /** BT-18-1. */
+  readonly invoicedObjectScheme?: string | null
+  /** BT-19. */
+  readonly buyerAccountingReference?: string | null
   readonly attachments: readonly ParsedAttachment[]
+  /** The first note when it has no subject code, else null; every other note is in `notes`. */
   readonly note: string | null
+  /**
+   * BG-1, the notes after `note`, each with its subject code. In a French
+   * invoice the notes the `france` object holds are not here.
+   */
+  readonly notes?: readonly ParsedNote[] | null
   readonly seller: ParsedParty | null
   readonly buyer: ParsedParty | null
+  /** BG-10. */
+  readonly payee?: ParsedPayee | null
+  /** BG-11. */
+  readonly taxRepresentative?: ParsedTaxRepresentative | null
   readonly payment: ParsedPayment | null
   readonly paymentTerms: string | null
   readonly allowances: readonly ParsedAllowanceCharge[]
@@ -1094,6 +1296,55 @@ export interface ParsedPrecedingInvoice {
   readonly issueDate: string | null
 }
 
+/** {@link NoteInput} as a document holds it. */
+export interface ParsedNote {
+  readonly text: string
+  /** Absent for a note without one. */
+  readonly subjectCode?: string | null
+}
+
+/** {@link PayeeInput} as a document holds it; a payee without a name is not read (BR-17). */
+export interface ParsedPayee {
+  readonly name: string
+  readonly identifier: string | null
+  readonly identifierScheme?: string | null
+  readonly registrationId: string | null
+  readonly registrationIdScheme?: string | null
+}
+
+/** {@link TaxRepresentativeInput} as a document holds it: read only when name, VAT id and address are all there. */
+export interface ParsedTaxRepresentative {
+  readonly name: string
+  readonly vatId: string
+  readonly address: ParsedAddress
+}
+
+/** {@link IdentifierInput} as a document holds it. */
+export interface ParsedIdentifier {
+  readonly id: string
+  readonly scheme?: string | null
+}
+
+/** {@link AccountInput} as a document holds it. */
+export interface ParsedAccount {
+  readonly iban: string
+  readonly accountName?: string | null
+  readonly bic?: string | null
+}
+
+/** {@link AttributeInput} as a document holds it. */
+export interface ParsedAttribute {
+  readonly name: string
+  readonly value: string
+}
+
+/** {@link ClassificationInput} as a document holds it. */
+export interface ParsedClassification {
+  readonly code: string
+  readonly scheme: string
+  readonly version?: string | null
+}
+
 export interface ParsedPeriod {
   readonly startDate: string | null
   readonly endDate: string | null
@@ -1131,6 +1382,8 @@ export interface ParsedParty {
   readonly registrationId: string | null
   readonly registrationIdScheme: string | null
   readonly legalInformation: string | null
+  /** The seller's further identifiers; the buyer has none. */
+  readonly additionalIdentifiers?: readonly ParsedIdentifier[] | null
 }
 
 export interface ParsedAddress {
@@ -1138,6 +1391,9 @@ export interface ParsedAddress {
   readonly city: string | null
   readonly postcode: string | null
   readonly country: string | null
+  readonly line2?: string | null
+  readonly line3?: string | null
+  readonly countrySubdivision?: string | null
 }
 
 export interface ParsedContact {
@@ -1155,6 +1411,8 @@ export interface ParsedPayment {
   readonly bic: string | null
   readonly card: ParsedCard | null
   readonly directDebit: ParsedDirectDebit | null
+  /** Further accounts, from further payment means of the same code that hold an account and nothing else. */
+  readonly additionalAccounts?: readonly ParsedAccount[] | null
 }
 
 export interface ParsedCard {
@@ -1206,6 +1464,16 @@ export interface ParsedLine {
   readonly standardItemIdScheme: string | null
   readonly listPrice: number | null
   readonly baseQuantity: number | null
+  readonly attributes?: readonly ParsedAttribute[] | null
+  readonly originCountry?: string | null
+  /** A classification is read when its scheme has the form of a code (one to three capitals or digits); any other is in `notMapped`. */
+  readonly classifications?: readonly ParsedClassification[] | null
+  /**
+   * Absent from what the service reads: the stated line net is in
+   * `stated.lines[i].netAmount`, and generation computes its own unless you
+   * copy the stated one in.
+   */
+  readonly netAmount?: number | null
 }
 
 export interface ClientOptions {
@@ -1990,12 +2258,19 @@ const amount = nullable(isFiniteNumber)
 
 const isPeriod: Guard<ParsedPeriod> = shape({ startDate: text, endDate: text })
 
-const isAddress: Guard<ParsedAddress> = shape({
-  street: text,
-  city: text,
-  postcode: text,
-  country: text,
-})
+const addressLines = { line2: text, line3: text, countrySubdivision: text }
+
+const isAddress: Guard<ParsedAddress> = shape(
+  {
+    street: text,
+    city: text,
+    postcode: text,
+    country: text,
+  },
+  addressLines,
+)
+
+const isIdentifier: Guard<ParsedIdentifier> = shape({ id: isString }, { scheme: text })
 
 const isParty: Guard<ParsedParty> = shape(
   {
@@ -2012,7 +2287,7 @@ const isParty: Guard<ParsedParty> = shape(
     registrationIdScheme: text,
     legalInformation: text,
   },
-  { identifierScheme: text },
+  { identifierScheme: text, additionalIdentifiers: nullable(listOf(isIdentifier)) },
 )
 
 // What France adds, and the general fields that came with it, are read
@@ -2023,7 +2298,10 @@ const isParty: Guard<ParsedParty> = shape(
 // closed lists are plain text, and extra fields stay as they came. The one
 // thing a part cannot be is of the wrong type: such a part is read as absent
 // (see `tidyInvoice`, which runs before the strict guard of the rest).
-const isLenientAddress = shape({}, { street: text, city: text, postcode: text, country: text })
+const isLenientAddress = shape(
+  {},
+  { street: text, city: text, postcode: text, country: text, ...addressLines },
+)
 
 const franceParts = {
   recipient: text,
@@ -2076,11 +2354,83 @@ function orLeftOut(tidy: Tidy): Tidy {
   return (value) => (value === null || isRecord(value) ? tidy(value) : undefined)
 }
 
+/** Tidied, then kept if the guard takes it, else left out. */
+function keepingTidied(tidy: Tidy, guard: Guard<unknown>): Tidy {
+  return (value) => {
+    const tidied = tidy(value)
+    return guard(tidied) ? tidied : undefined
+  }
+}
+
+/** Each entry of a list tidied; a value that is no list is returned as it is. */
+function eachOf(tidy: Tidy): Tidy {
+  return (value) => (Array.isArray(value) ? value.map(tidy) : value)
+}
+
 const tidyFrance = tidyRecord(
   Object.fromEntries(Object.entries(franceParts).map(([key, guard]) => [key, keeping(guard)])),
 )
 
-const tidyParty = tidyRecord({ identifierScheme: keeping(text) })
+const tidyAddress = tidyRecord(
+  Object.fromEntries(Object.entries(addressLines).map(([key, guard]) => [key, keeping(guard)])),
+)
+
+const tidyParty = tidyRecord({
+  identifierScheme: keeping(text),
+  additionalIdentifiers: keeping(nullable(listOf(isIdentifier))),
+  address: tidyAddress,
+})
+
+const isAccount: Guard<ParsedAccount> = shape({ iban: isString }, { accountName: text, bic: text })
+
+const isPayment: Guard<ParsedPayment> = shape(
+  {
+    meansCode: text,
+    iban: text,
+    reference: text,
+    meansText: text,
+    accountName: text,
+    bic: text,
+    card: nullable(shape({ number: text, holder: text, network: text })),
+    directDebit: nullable(
+      shape({ mandateReference: text, creditorId: text, debitedAccount: text }),
+    ),
+  },
+  { additionalAccounts: nullable(listOf(isAccount)) },
+)
+
+const tidyPayment = tidyRecord({ additionalAccounts: keeping(nullable(listOf(isAccount))) })
+
+const isNote: Guard<ParsedNote> = shape({ text: isString }, { subjectCode: text })
+
+const isPayee: Guard<ParsedPayee> = shape(
+  { name: isString, identifier: text, registrationId: text },
+  { identifierScheme: text, registrationIdScheme: text },
+)
+
+const isTaxRepresentative: Guard<ParsedTaxRepresentative> = shape({
+  name: isString,
+  vatId: isString,
+  address: isAddress,
+})
+
+const isAttribute: Guard<ParsedAttribute> = shape({ name: isString, value: isString })
+
+const isClassification: Guard<ParsedClassification> = shape(
+  { code: isString, scheme: isString },
+  { version: text },
+)
+
+const lineTerms = {
+  attributes: nullable(listOf(isAttribute)),
+  originCountry: text,
+  classifications: nullable(listOf(isClassification)),
+  netAmount: amount,
+}
+
+const tidyLine = tidyRecord(
+  Object.fromEntries(Object.entries(lineTerms).map(([key, guard]) => [key, keeping(guard)])),
+)
 
 /**
  * The invoice of a parse answer, with the fields that came after the first
@@ -2093,18 +2443,19 @@ const tidyInvoice = tidyRecord({
   france: orLeftOut(tidyFrance),
   seller: tidyParty,
   buyer: tidyParty,
-})
-
-const isPayment: Guard<ParsedPayment> = shape({
-  meansCode: text,
-  iban: text,
-  reference: text,
-  meansText: text,
-  accountName: text,
-  bic: text,
-  card: nullable(shape({ number: text, holder: text, network: text })),
-  directDebit: nullable(
-    shape({ mandateReference: text, creditorId: text, debitedAccount: text }),
+  deliverTo: tidyRecord({ address: tidyAddress }),
+  payment: tidyPayment,
+  lines: eachOf(tidyLine),
+  notes: keeping(nullable(listOf(isNote))),
+  salesOrderReference: keeping(text),
+  tenderReference: keeping(text),
+  invoicedObject: keeping(text),
+  invoicedObjectScheme: keeping(text),
+  buyerAccountingReference: keeping(text),
+  payee: keeping(nullable(isPayee)),
+  taxRepresentative: keepingTidied(
+    tidyRecord({ address: tidyAddress }),
+    nullable(isTaxRepresentative),
   ),
 })
 
@@ -2125,28 +2476,31 @@ const isAllowanceCharge: Guard<ParsedAllowanceCharge> = shape({
   vatExemptionReason: text,
 })
 
-const isLine: Guard<ParsedLine> = shape({
-  id: text,
-  name: text,
-  description: text,
-  quantity: amount,
-  unit: text,
-  unitPrice: amount,
-  vatCategory: text,
-  vatRate: amount,
-  vatExemptionReason: text,
-  allowances: listOf(isLineAllowanceCharge),
-  charges: listOf(isLineAllowanceCharge),
-  period: nullable(isPeriod),
-  orderLineReference: text,
-  note: text,
-  sellerItemId: text,
-  buyerItemId: text,
-  standardItemId: text,
-  standardItemIdScheme: text,
-  listPrice: amount,
-  baseQuantity: amount,
-})
+const isLine: Guard<ParsedLine> = shape(
+  {
+    id: text,
+    name: text,
+    description: text,
+    quantity: amount,
+    unit: text,
+    unitPrice: amount,
+    vatCategory: text,
+    vatRate: amount,
+    vatExemptionReason: text,
+    allowances: listOf(isLineAllowanceCharge),
+    charges: listOf(isLineAllowanceCharge),
+    period: nullable(isPeriod),
+    orderLineReference: text,
+    note: text,
+    sellerItemId: text,
+    buyerItemId: text,
+    standardItemId: text,
+    standardItemIdScheme: text,
+    listPrice: amount,
+    baseQuantity: amount,
+  },
+  lineTerms,
+)
 
 const isInvoiceData: Guard<ParsedInvoiceData> = shape(
   {
@@ -2195,6 +2549,14 @@ const isInvoiceData: Guard<ParsedInvoiceData> = shape(
     taxCurrency: text,
     vatTotalInTaxCurrency: amount,
     france: nullable(isFrance),
+    notes: nullable(listOf(isNote)),
+    salesOrderReference: text,
+    tenderReference: text,
+    invoicedObject: text,
+    invoicedObjectScheme: text,
+    buyerAccountingReference: text,
+    payee: nullable(isPayee),
+    taxRepresentative: nullable(isTaxRepresentative),
   },
 )
 

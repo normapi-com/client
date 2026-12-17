@@ -264,6 +264,58 @@ A type the rules do not permit, or a filename used twice, is an
 `InvoiceNotPermittedError` naming BR-CL-24 or BR-DE-22. In a ZUGFeRD PDF the
 files sit in the embedded XML, and the invoice page lists them.
 
+### A payee, a tax representative, coded notes and further references
+
+Since 0.13 the client types the rest of what EN 16931 carries, under every
+profile — all of it optional:
+
+```ts
+await generateInvoice({
+  ...invoiceData,
+  salesOrderReference: 'AB-4711', // BT-14, your order confirmation
+  tenderReference: 'LOS-3', // BT-17
+  invoicedObject: 'ZAEHLER-0815', // BT-18, with its scheme in invoicedObjectScheme
+  invoicedObjectScheme: 'AAA',
+  buyerAccountingReference: 'KST-4711', // BT-19, the buyer's cost centre
+  notes: [{ text: 'Es gelten unsere AGB.', subjectCode: 'REG' }],
+  payee: { name: 'Beispiel Factoring GmbH', identifier: '4000001000012', identifierScheme: '0088' },
+  taxRepresentative: {
+    name: 'Steuervertretung Muster GmbH',
+    vatId: 'DE987654321',
+    address: { city: 'Köln', postcode: '50667', country: 'DE' },
+  },
+  payment: {
+    meansCode: '58',
+    iban: 'DE02120300000000202051',
+    additionalAccounts: [{ iban: 'DE17100500000123456789', bic: 'BELADEBEXXX' }],
+  },
+})
+```
+
+- `note` stays the first note, without a subject code; `notes` holds the ones
+  after it, each with a UNTDID 4451 `subjectCode` if it has one.
+- The seller takes further identifiers in `additionalIdentifiers`; an address
+  takes `line2`, `line3` and `countrySubdivision`.
+- A line takes `attributes` (name and value), `originCountry`,
+  `classifications` (code, scheme, version) and `netAmount`, the line net as
+  your own program rounded it — summed into the totals in place of the
+  computed one.
+- `vatBreakdown` states the VAT you charged per category and rate, in place of
+  the computed amount; it is refused with a 400 naming the field when it is 1.00
+  or more away from the computed amount, or names a group without lines. See
+  `StatedVatInput`.
+- An address requires only its `country`, and `payment` may be left out — the
+  European norm asks no more. XRechnung asks for city and postcode on seller,
+  buyer and a delivery address, and for the payment (BR-DE-1): left out there,
+  the invoice is an `InvoiceNotPermittedError` naming the rule. With
+  `profile: 'en16931'` an invoice that is already settled can go without
+  `payment`.
+
+Upgrading from 0.12: `AddressInput.city` and `postcode`, and
+`InvoiceInput.payment`, are optional now. Code that reads them off its own
+`InvoiceInput` values may need a check for `undefined` before it compiles
+again.
+
 ## Generate a ZUGFeRD hybrid PDF
 
 The complete hybrid: a human-readable A4 invoice page as PDF/A-3 with the
@@ -352,20 +404,24 @@ console.log(`due: ${stated.amountDue} ${invoice.currency}`)
   profile this version does not know, so that a profile the service names later
   does not cost you the result. Every field is present, `null` where the
   document has no value — except `france` (what a French invoice carries, with
-  `recipient`, `operation` and the rest), `taxCurrency`, `vatTotalInTaxCurrency`
-  and a party's `identifierScheme`, which are absent or `null` where the
-  document has none. These are read leniently, since a later service may add to
-  them: every part of `france` is optional and may be `null`, a value of
-  `recipient`, `operation` or `stage` this version does not know comes through
-  as the text it was, a part it does not know stays as it came, and a part of
-  the wrong type is read as absent. None of that costs you the result.
+  `recipient`, `operation` and the rest), `taxCurrency`, `vatTotalInTaxCurrency`,
+  a party's `identifierScheme`, and the terms of 0.13 above (`notes`, the four
+  references, `payee`, `taxRepresentative`, `additionalIdentifiers`, the address
+  lines, `additionalAccounts`, and a line's `attributes`, `originCountry` and
+  `classifications`), which are absent or `null` where the document has none.
+  These are read leniently, since a later service may add to them: every part
+  of `france` is optional and may be `null`, a value of `recipient`,
+  `operation` or `stage` this version does not know comes through as the text
+  it was, a part it does not know stays as it came, and a part of the wrong
+  type is read as absent. None of that costs you the result. A line's
+  `netAmount` stays out: the stated net is in `stated`, below.
 - `stated` holds what generation computes and the invoice shape therefore
   leaves out — the totals, the VAT breakdown, each line's net — as exact
   decimal strings, never a float: `"336.9"` stays `"336.9"`.
 - `notMapped` lists every value of the document the result does not carry,
-  each path with a count: an item classification, a payee, a date that is no
-  date. Empty for an invoice NormAPI generated; nothing is dropped without a
-  trace.
+  each path with a count: a line's accounting reference (BT-133), a buyer's
+  legal form, a date that is no date. Empty for an invoice NormAPI generated;
+  nothing is dropped without a trace.
 - `{ validate: true }` adds the KoSIT verdict as `validation`, exactly what
   `validate` returns. Without it no rules run, and `validation` is `null`.
 
