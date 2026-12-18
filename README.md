@@ -56,9 +56,10 @@ console.log(result.notChecked) // what the French rules could not check
 ```
 
 The French rules are chosen, never guessed from the document: a German invoice
-fails them at once. `'france'` is the only value; the service refuses any other
-with a 400, and the German rules apply when `rules` is left out. Explanations
-come in French with `language: 'fr'`.
+fails them at once. `'france'` and `'peppol'` are the values (see
+[Peppol BIS](#peppol-bis-rules-peppol-and-profile-peppol)); the service refuses
+any other with a 400, and the rules the document declares apply when `rules` is
+left out. Explanations come in French with `language: 'fr'`.
 
 A Factur-X PDF is checked as a file as well, for the profiles France checks —
 PDF/A-3 and the conformance level in its XMP metadata. Those findings are
@@ -233,6 +234,89 @@ const { pdf } = await generateInvoicePdf(invoiceData, {
 
 NormAPI writes and checks the invoice and hands it back to you; what you do
 with it afterwards is yours.
+
+### Peppol BIS: `rules: 'peppol'` and `profile: 'peppol'`
+
+A Peppol BIS Billing 3.0 document — its BT-24 names Peppol — is judged by
+OpenPeppol's rules without asking: `result.rules` is `'peppol'`. Asking for
+`rules: 'peppol'` on any other document returns a note saying so, not a verdict.
+Explain a code of a Peppol verdict with `explainRule(code, { rules: 'peppol' })`:
+the codes the Peppol rules share with KoSIT's read differently there.
+
+Until 22 February 2027, when Peppol BIS Billing 3.1.0 becomes mandatory, a
+Peppol result also says what that release would answer, without changing the
+verdict:
+
+```ts
+const result = await validate(await readFile('invoice-peppol.xml'))
+
+if (result.nextRelease && !result.nextRelease.acceptable) {
+  // fix these before result.nextRelease.mandatoryFrom
+  console.log(result.nextRelease.findings.map((finding) => finding.code))
+}
+```
+
+`profile: 'peppol'` writes Peppol BIS Billing 3.0 as UBL, checked against
+OpenPeppol's rules before it is returned. Both electronic addresses need a
+scheme from Peppol's list (EAS), such as `0088` for a GLN or `9930` for a German
+VAT number: there is no `EM` default. `syntax: 'cii'`, a PDF, a letterhead,
+`pdfLanguage`, an electronic address without a scheme from that list, and more
+than one document note unless seller and buyer are both in Germany are each a
+400 naming the field; what else OpenPeppol's rules refuse is a 422 naming the
+rule, as under every profile.
+
+```ts
+const generated = await generateInvoice(
+  {
+    invoiceNumber: 'P2026-0001',
+    issueDate: '2026-12-18',
+    dueDate: '2027-01-17',
+    currency: 'EUR',
+    buyerReference: 'PO-4711',
+    seller: {
+      name: 'Muster Software GmbH',
+      vatId: 'DE123456789',
+      electronicAddress: '4000001000005',
+      electronicAddressScheme: '0088',
+      address: { street: 'Hauptstraße 1', city: 'Freiburg', postcode: '79098', country: 'DE' },
+    },
+    buyer: {
+      name: 'Beispiel Handel GmbH',
+      vatId: 'ATU12345678',
+      electronicAddress: 'ATU12345678',
+      electronicAddressScheme: '9914', // an Austrian VAT number
+      address: { street: 'Ring 5', city: 'Wien', postcode: '1010', country: 'AT' },
+    },
+    payment: { meansCode: '58', iban: 'DE02120300000000202051' },
+    lines: [
+      {
+        name: 'Software licence, 12 months',
+        quantity: 1,
+        unit: 'ANN',
+        unitPrice: '1200.00',
+        vatCategory: 'AE',
+        vatRate: 0,
+        vatExemptionReason: 'Reverse charge',
+      },
+    ],
+  },
+  { profile: 'peppol', apiKey: process.env.NORMAPI_API_KEY },
+)
+
+console.log(generated.nextRelease) // what Peppol BIS 3.1.0 says, or null
+```
+
+`generated.nextRelease` carries the release, its date, its verdict and the
+codes of what it adds (`findingCodes`). A parse result names the profile
+`'peppol'` for a Peppol BIS document.
+
+Upgrading from 0.13: `Profile` now includes `'peppol'`, so code that switches
+over every profile, or keeps a `Record<Profile, …>`, needs a `'peppol'` case;
+`GeneratedInvoice` gains `nextRelease`. `parse()` now answers `profile:
+'peppol'` for a Peppol BIS document, where 0.13 answered `null`: code that
+passes a parse result's `profile` back to `generateInvoice` now asks for
+Peppol BIS, which needs both electronic addresses with a scheme from Peppol's
+list.
 
 ### Attachments: a timesheet inside the invoice
 
@@ -502,32 +586,47 @@ for await (const row of client.customers({ month: '2026-10' })) {
   (`language: 'de' | 'en' | 'fr'`, English by default). Every business rule is
   explained; `explanation` is `null` only on schema findings, and on the PDF/A
   and NormAPI findings described next.
-- `rules` is `'france'` when the French rules judged the document, and is left
-  out of every other result. That includes an EXTENDED-CTC-FR invoice you did
-  not ask `rules: 'france'` for: its identifier is one only France uses, so the
-  service judges it by the French rules anyway (its PDF, if it is one, is
-  then not checked).
+- `rules` is `'france'` when the French rules judged the document, `'peppol'`
+  when OpenPeppol's did, and is left out of every other result. That includes
+  an EXTENDED-CTC-FR invoice you did not ask `rules: 'france'` for: its
+  identifier is one only France uses, so the service judges it by the French
+  rules anyway (its PDF, if it is one, is then not checked). A Peppol BIS
+  Billing 3.0 document is judged by the Peppol rules unasked in the same way.
 - `suggestedRules` is `'france'` when the document looks like a French invoice
   and was checked without the French rules. The verdict is the German rules';
   validate again with `rules: 'france'` to have France's judge it. Left out
   otherwise.
-- `'france'` is the only rule set today, in `rules` and in `suggestedRules`.
-  Both are typed `RuleSet`, `'france'` or any other text, so an editor suggests
-  `'france'` and a rule set the service names later reaches you as its name
-  rather than costing you the result: the client passes on any other non-empty
-  value the service sends. (The option `rules` you send stays `'france'` only.)
-- `notChecked` lists what the French rules could not check from the invoice
-  alone, as fixed words: `siren-status`, `ppf-directory`,
-  `invoice-number-uniqueness`, `rules-outside-schematron`, and `chorus-pro` for
-  a public buyer. A passing verdict does not cover these. It is left out when
-  empty, so it only appears in a result of the French rules. The words are typed
-  as plain strings: a word added later reaches you instead of costing you the
-  result.
+- `'france'` and `'peppol'` are the rule sets today, in `rules` and in
+  `suggestedRules`. Both are typed `RuleSet`, `'france'`, `'peppol'` or any
+  other text, so an editor suggests them and a rule set the service names later
+  reaches you as its name rather than costing you the result: the client passes
+  on any other non-empty value the service sends. (The option `rules` you send
+  is `'france'` or `'peppol'`.)
+- `notChecked` lists what a verdict does not cover, as fixed words. Under the
+  French rules, what they could not check from the invoice alone:
+  `siren-status`, `ppf-directory`, `invoice-number-uniqueness`,
+  `rules-outside-schematron`, and `chorus-pro` for a public buyer. Under the
+  Peppol rules: `participant-registration`, `peppol-envelope` and
+  `receiver-rules`. A Peppol document the Peppol rules do not check — a
+  Self-Billing document, an SBDH envelope, a Peppol invoice inside a PDF — is
+  judged by the German rules with one word saying why: `peppol-self-billing`,
+  `peppol-envelope-upload` or `peppol-in-pdf`. It is left out when empty. The
+  words are typed as plain strings: a word added later reaches you instead of
+  costing you the result.
+- `nextRelease`, on a Peppol result until 22 February 2027, is what Peppol BIS
+  Billing 3.1.0 would answer: its `rulesetVersion`, `mandatoryFrom`,
+  `acceptable`, and the `findings` it adds. It never changes the verdict, and a
+  `nextRelease` this version cannot read is left out rather than costing you
+  the result.
 - `origin` says what produced a finding: `SCHEMA` and `SCHEMATRON` for every
-  invoice, and `PDFA` (the PDF/A-3 check of a Factur-X PDF) and `NORMAPI` (a
-  note from NormAPI itself, such as a profile France does not accept) in the
-  results of the French rules. `validate()` throws on a finding of any other
-  origin rather than return a result with a finding missing.
+  invoice, `PDFA` (the PDF/A-3 check of a Factur-X PDF) in the results of the
+  French rules, and `NORMAPI` (a note from NormAPI itself, such as a profile
+  France does not accept, or a document the Peppol rules do not check) in the
+  results of the French and the Peppol rules. `validate()` throws on a finding
+  of any other origin rather than return a result with a finding missing.
+- `test` is the assertion that failed, and is `null` for schema findings and
+  for every finding of the Peppol rules: OpenPeppol's rule files run on
+  NormAPI's server only.
 - `rule` is the rule a finding belongs to, and it is present only in the
   results of the French rules. FNFE's French rules write one assert per rule and
   field, so the `code` `BR-FR-05_BT-22-1` belongs to the `rule` `BR-FR-05`, the

@@ -16,9 +16,12 @@ export interface Finding {
   /** The rule set's own explanation text (German for BR-DE rules). */
   readonly text: string
   /**
-   * What produced the finding: the XML schema, the Schematron rules, or —
-   * only under the French rules — the PDF/A check of a Factur-X PDF (`PDFA`)
-   * or a note from NormAPI itself that belongs to no rule set (`NORMAPI`).
+   * What produced the finding: the XML schema, the Schematron rules, the PDF/A
+   * check of a Factur-X PDF under the French rules (`PDFA`), or a note from
+   * NormAPI itself that belongs to no rule set (`NORMAPI`) — under the French
+   * rules, and under the Peppol rules (`NORMAPI-PEPPOL-PROFILE` when they were
+   * asked for on a document they do not check, `NORMAPI-PEPPOL-INCOMPLETE` when
+   * they could not be applied in full).
    */
   readonly origin: 'SCHEMA' | 'SCHEMATRON' | 'PDFA' | 'NORMAPI'
   /** XPath of the offending node; null for schema findings. */
@@ -27,7 +30,10 @@ export interface Finding {
   readonly line: number | null
   /** Column in the document; null for Schematron findings. */
   readonly column: number | null
-  /** The assertion that failed; null for schema findings. */
+  /**
+   * The assertion that failed; null for schema findings, and for every finding
+   * of the Peppol rules, whose rule files run on NormAPI's server only.
+   */
   readonly test: string | null
   /**
    * The rule the finding belongs to. Sent under the French rules only, where
@@ -74,11 +80,27 @@ export interface Explanation {
 }
 
 /**
- * A rule set the service names in a result: `france` today. Typed so that an
- * editor suggests it, and open so that a rule set the service learns later
- * reaches you as its name instead of costing you the whole result.
+ * A rule set the service names in a result: `france` or `peppol` today. Typed
+ * so that an editor suggests them, and open so that a rule set the service
+ * learns later reaches you as its name instead of costing you the whole result.
  */
-export type RuleSet = 'france' | (string & {})
+export type RuleSet = 'france' | 'peppol' | (string & {})
+
+/**
+ * What the next OpenPeppol release says of a Peppol BIS document while it is
+ * published but not yet mandatory — Peppol BIS Billing 3.1.0 until
+ * 22 February 2027. It never changes the verdict.
+ */
+export interface NextRelease {
+  /** The release, e.g. `Peppol BIS Billing 3.1.0 (OpenPeppol, CEN 1.3.17)`. */
+  readonly rulesetVersion: string
+  /** The day it starts judging, in UTC, e.g. `2027-02-22`. */
+  readonly mandatoryFrom: string
+  /** The verdict it would give. */
+  readonly acceptable: boolean
+  /** Only its findings the result's own list lacks: what to fix before that day. */
+  readonly findings: readonly Finding[]
+}
 
 export interface ValidationResult {
   /** The verdict — the one flag to base an accept/reject decision on. */
@@ -105,10 +127,11 @@ export interface ValidationResult {
   readonly scenario: string | null
   readonly findings: readonly Finding[]
   /**
-   * `france` when the French rules judged the document; left out otherwise,
-   * so a German result reads as it always has. Asked for with
-   * {@link ValidateOptions.rules}, or chosen by the service for an
-   * EXTENDED-CTC-FR invoice.
+   * `france` when the French rules judged the document, `peppol` when
+   * OpenPeppol's did; left out otherwise, so a German result reads as it always
+   * has. Asked for with {@link ValidateOptions.rules}, or chosen by the
+   * service: the French rules for an EXTENDED-CTC-FR invoice, the Peppol rules
+   * for a Peppol BIS Billing 3.0 document (its BT-24 names Peppol).
    */
   readonly rules?: RuleSet
   /**
@@ -119,13 +142,30 @@ export interface ValidationResult {
    */
   readonly suggestedRules?: RuleSet
   /**
-   * What the French rules could not check from the invoice alone, as fixed
-   * words: `siren-status`, `ppf-directory`, `invoice-number-uniqueness`,
-   * `rules-outside-schematron`, and `chorus-pro` for a public buyer. Left out
-   * when empty, so it is only ever present in a result of the French rules.
-   * A passing verdict does not cover these.
+   * What the result did not check, as fixed words. A passing verdict does not
+   * cover these. Left out when empty.
+   *
+   * Under the French rules, what no validator can check from the invoice
+   * alone: `siren-status`, `ppf-directory`, `invoice-number-uniqueness`,
+   * `rules-outside-schematron`, and `chorus-pro` for a public buyer.
+   *
+   * Under the Peppol rules: `participant-registration` (whether seller and
+   * buyer are registered in the Peppol network), `peppol-envelope` (the SBDH
+   * the invoice travels in) and `receiver-rules` (rules a receiver sets beyond
+   * Peppol BIS).
+   *
+   * A Peppol document NormAPI recognises but does not check by the Peppol
+   * rules is judged by the German ones, and its result carries one word saying
+   * why: `peppol-self-billing` (a Peppol Self-Billing document),
+   * `peppol-envelope-upload` (an SBDH envelope sent around the invoice) or
+   * `peppol-in-pdf` (a Peppol BIS document taken out of a PDF).
    */
   readonly notChecked?: readonly string[]
+  /**
+   * For a Peppol BIS document while the next OpenPeppol release is published
+   * but not yet mandatory: what it would say. Left out otherwise.
+   */
+  readonly nextRelease?: NextRelease
 }
 
 /** The service rejected or could not process the request (4xx/5xx). */
@@ -238,10 +278,15 @@ export interface ValidateOptions {
    * `france` judges the document by FNFE's French rules instead of the German
    * ones, and for a Factur-X PDF checks the PDF as well, as errors. The French
    * rules are chosen, never guessed: a German invoice fails them at once.
-   * Left out, the German rules judge it. The service refuses any other word
-   * with a 400.
+   *
+   * `peppol` judges it by OpenPeppol's rules for Peppol BIS Billing 3.0. A
+   * Peppol BIS document gets them without asking; any other document gets a
+   * note saying so, and no verdict.
+   *
+   * Left out, the rules the document declares judge it: the German ones, or
+   * OpenPeppol's for Peppol BIS. The service refuses any other word with a 400.
    */
-  readonly rules?: 'france'
+  readonly rules?: 'france' | 'peppol'
   /**
    * The customer this call is for, overriding the client's `customer`; null
    * sends none. See {@link ClientOptions.customer}.
@@ -251,6 +296,14 @@ export interface ValidateOptions {
 }
 
 export interface ExplainRuleOptions {
+  /**
+   * `peppol` for the texts written for OpenPeppol's rules, as a Peppol BIS
+   * verdict carries them. The codes the Peppol rules share with KoSIT's, such
+   * as PEPPOL-EN16931-R010, read differently there. A code only the Peppol
+   * texts explain, a German country rule like DE-R-015, is answered from them
+   * without it.
+   */
+  readonly rules?: 'peppol'
   readonly signal?: AbortSignal
 }
 
@@ -261,6 +314,8 @@ export interface RuleInfo {
   /** The language the explanation is written in. */
   readonly language: 'de' | 'en' | 'fr'
   readonly explanation: Explanation
+  /** `peppol` when the texts written for OpenPeppol's rules answered; left out otherwise. */
+  readonly rules?: RuleSet
 }
 
 /**
@@ -278,8 +333,21 @@ export interface RuleInfo {
  * is a 400 naming the field. It declares the same specification as `en16931`,
  * so a ZUGFeRD PDF carries the profile EN 16931 as well, with its page in
  * French unless {@link GeneratePdfOptions.pdfLanguage} says otherwise.
+ *
+ * `peppol` writes Peppol BIS Billing 3.0, the format of the Peppol network,
+ * as UBL only, checked against OpenPeppol's rules before it is returned. Both
+ * electronic addresses need a scheme from Peppol's list of electronic address
+ * schemes (EAS), such as `0088` for a GLN or `9930` for a German VAT number:
+ * there is no `EM` (e-mail) default. `syntax: 'cii'`, a PDF, a letterhead,
+ * `pdfLanguage`, an electronic address without a scheme from that list
+ * (PEPPOL-EN16931-CL008), and more than one document note unless seller and
+ * buyer are both in Germany (PEPPOL-EN16931-R002) are each a 400 naming the
+ * field; what else OpenPeppol's rules refuse is a 422, as under every
+ * profile. Until 22 February 2027 the document is also checked against Peppol
+ * BIS Billing 3.1.0, which never refuses it and is reported in
+ * {@link GeneratedInvoice.nextRelease}.
  */
-export type Profile = 'xrechnung' | 'en16931' | 'france'
+export type Profile = 'xrechnung' | 'en16931' | 'france' | 'peppol'
 
 /** The language of the page of a ZUGFeRD PDF: its words, dates and numbers. */
 export type PdfLanguage = 'de' | 'en' | 'fr'
@@ -292,7 +360,8 @@ export interface GenerateOptions {
   /**
    * The language of a ZUGFeRD PDF's page; see {@link GeneratePdfOptions.pdfLanguage}.
    * UBL and CII have no page: the service ignores the option there and names it
-   * in `ignoredFields`. Sent only when given.
+   * in `ignoredFields` — except under `profile: 'peppol'`, which refuses it
+   * with a 400. Sent only when given.
    */
   readonly pdfLanguage?: PdfLanguage
   /**
@@ -580,7 +649,11 @@ export interface PartyInput {
   readonly taxNumber?: string
   /** BT-34 / BT-49, usually an email address. XRechnung requires both sides'. */
   readonly electronicAddress?: string
-  /** EAS code for the electronic address; defaults to "EM" (email). */
+  /**
+   * EAS code for the electronic address; defaults to "EM" (email). Under
+   * `profile: 'peppol'` there is no default: a code from Peppol's list, such
+   * as "0088" for a GLN or "9930" for a German VAT number.
+   */
   readonly electronicAddressScheme?: string
   readonly address: AddressInput
   /** BG-6 — XRechnung requires it on the seller, all three parts (BR-DE-2 through 7). */
@@ -900,6 +973,31 @@ export interface GeneratedInvoice {
   readonly customer: string | null
   /** For a customer with a monthly ceiling: its invoices this month before this one, and the ceiling. */
   readonly customerQuota: CustomerQuota | null
+  /**
+   * Under `profile: 'peppol'`, while the next OpenPeppol release is published
+   * but not yet mandatory: what it says of the document. It never refused it.
+   * Null otherwise, and when the service's headers are incomplete.
+   */
+  readonly nextRelease: GeneratedNextRelease | null
+}
+
+/**
+ * The next OpenPeppol release's word on a generated Peppol BIS document, from
+ * the X-Normapi-Next-Ruleset headers.
+ */
+export interface GeneratedNextRelease {
+  /** The release, e.g. `Peppol BIS Billing 3.1.0 (OpenPeppol, CEN 1.3.17)`. */
+  readonly rulesetVersion: string
+  /** The day it starts judging, in UTC, e.g. `2027-02-22`. */
+  readonly mandatoryFrom: string
+  /** The verdict it would give: false means fix the data before that day. */
+  readonly acceptable: boolean
+  /**
+   * The codes of what it adds, errors and warnings, each once — explain each
+   * with {@link Normapi.explainRule} and `rules: 'peppol'`. Empty when it adds
+   * nothing.
+   */
+  readonly findingCodes: readonly string[]
 }
 
 /** A customer's ceiling as a generation reports it. */
@@ -911,7 +1009,8 @@ export interface CustomerQuota {
 export interface GeneratePdfOptions {
   /**
    * XRechnung when absent; `en16931` makes it a ZUGFeRD EN 16931 hybrid, and so
-   * does `france`, with the page in French.
+   * does `france`, with the page in French. `peppol` is refused with a 400:
+   * Peppol BIS is UBL only, see {@link Normapi.generateInvoice}.
    */
   readonly profile?: Profile
   /**
@@ -1063,7 +1162,8 @@ export interface ParseResult {
    * The {@link Profile} that declares exactly this BT-24 — what to pass to
    * generate the invoice again under the same rules. `france` for an invoice
    * the service reads as French, whose `invoice.france` then holds what France
-   * adds. Null for any other declaration: XRechnung 2.x, a ZUGFeRD BASIC or
+   * adds. `peppol` for Peppol BIS Billing 3.0's BT-24, whatever its BT-23 says.
+   * Null for any other declaration: XRechnung 2.x, a ZUGFeRD BASIC or
    * EXTENDED profile … — and for a profile this version of the client does not
    * know, which a later service may name: the rest of the result is still read.
    */
@@ -1553,8 +1653,9 @@ export class Normapi {
    * explained — schema findings (`cvc-*`) never are.
    */
   async explainRule(code: string, options: ExplainRuleOptions = {}): Promise<RuleInfo | null> {
+    const query = options.rules === undefined ? '' : `?rules=${options.rules}`
     const response = await this.fetchImpl(
-      `${this.baseUrl}/v1/rules/${encodeURIComponent(code.trim())}`,
+      `${this.baseUrl}/v1/rules/${encodeURIComponent(code.trim())}${query}`,
       { method: 'GET', headers: this.headers(), signal: options.signal ?? null },
     )
 
@@ -1697,6 +1798,7 @@ export class Normapi {
       ignoredFields: ignoredFieldsOf(response),
       customer: response.headers.get('X-Normapi-Customer'),
       customerQuota: customerQuotaOf(response),
+      nextRelease: nextReleaseOf(response),
     }
   }
 
@@ -1860,6 +1962,37 @@ function customerQuotaOf(response: Response): CustomerQuota | null {
   const used = Number.parseInt(response.headers.get('X-Normapi-Customer-Used') ?? '', 10)
   const limit = Number.parseInt(response.headers.get('X-Normapi-Customer-Limit') ?? '', 10)
   return Number.isFinite(used) && Number.isFinite(limit) ? { used, limit } : null
+}
+
+/**
+ * X-Normapi-Next-Ruleset and its -From, -Acceptable and -Findings headers,
+ * present on a Peppol BIS document while a release is pending. All three of
+ * the first are needed, with -Acceptable exactly `true` or `false`: anything
+ * less is no next release, and the document is returned as ever.
+ */
+function nextReleaseOf(response: Response): GeneratedNextRelease | null {
+  const rulesetVersion = response.headers.get('X-Normapi-Next-Ruleset')
+  const mandatoryFrom = response.headers.get('X-Normapi-Next-Ruleset-From')
+  const acceptable = response.headers.get('X-Normapi-Next-Ruleset-Acceptable')
+  if (
+    rulesetVersion === null ||
+    rulesetVersion === '' ||
+    mandatoryFrom === null ||
+    mandatoryFrom === '' ||
+    (acceptable !== 'true' && acceptable !== 'false')
+  ) {
+    return null
+  }
+  const findings = response.headers.get('X-Normapi-Next-Ruleset-Findings') ?? ''
+  return {
+    rulesetVersion,
+    mandatoryFrom,
+    acceptable: acceptable === 'true',
+    findingCodes: findings
+      .split(',')
+      .map((code) => code.trim())
+      .filter((code) => code !== ''),
+  }
 }
 
 /**
@@ -2135,7 +2268,9 @@ function parseRuleInfo(value: unknown): RuleInfo | null {
   if (explanation === null || explanation === undefined) {
     return null
   }
-  return { code, language, explanation }
+  // Which texts answered is a note on the explanation, never a reason to lose it.
+  const rules = value['rules']
+  return { code, language, explanation, ...(isRuleSet(rules) ? { rules } : {}) }
 }
 
 function isRuleSet(value: unknown): value is RuleSet {
@@ -2185,14 +2320,11 @@ function parseValidationResult(value: unknown): ValidationResult | null {
   ) {
     return null
   }
-  const parsedFindings: Finding[] = []
-  for (const finding of findings) {
-    const parsed = parseFinding(finding)
-    if (parsed === null) {
-      return null
-    }
-    parsedFindings.push(parsed)
+  const parsedFindings = parseFindings(findings)
+  if (parsedFindings === null) {
+    return null
   }
+  const nextRelease = parseNextRelease(value['nextRelease'])
   return {
     acceptable,
     wellFormed,
@@ -2205,7 +2337,46 @@ function parseValidationResult(value: unknown): ValidationResult | null {
     ...(rules === undefined ? {} : { rules }),
     ...(suggestedRules === undefined ? {} : { suggestedRules }),
     ...(notChecked === undefined ? {} : { notChecked }),
+    ...(nextRelease === null ? {} : { nextRelease }),
   }
+}
+
+function parseFindings(values: readonly unknown[]): Finding[] | null {
+  const parsed: Finding[] = []
+  for (const value of values) {
+    const finding = parseFinding(value)
+    if (finding === null) {
+      return null
+    }
+    parsed.push(finding)
+  }
+  return parsed
+}
+
+/**
+ * The next OpenPeppol release's word, or null — for a result without one, and
+ * for one this version cannot read. It is advice beside the verdict, never part
+ * of it, so a shape this version does not know (a finding of a new origin, say)
+ * drops it and keeps the verdict: the whole-result refusal of the main fields is
+ * what made 0.9.0 throw away verdicts over one finding (spec 2026-12-18 § 5).
+ */
+function parseNextRelease(value: unknown): NextRelease | null {
+  if (!isRecord(value)) {
+    return null
+  }
+  const { rulesetVersion, mandatoryFrom, acceptable, findings } = value
+  if (
+    typeof rulesetVersion !== 'string' ||
+    typeof mandatoryFrom !== 'string' ||
+    typeof acceptable !== 'boolean' ||
+    !Array.isArray(findings)
+  ) {
+    return null
+  }
+  const parsedFindings = parseFindings(findings)
+  return parsedFindings === null
+    ? null
+    : { rulesetVersion, mandatoryFrom, acceptable, findings: parsedFindings }
 }
 
 // The parse result. Its invoice is wide — some 150 fields — so it is checked
@@ -2609,7 +2780,7 @@ const isNotMapped = listOf(
 )
 
 function isProfile(value: string): value is Profile {
-  return value === 'xrechnung' || value === 'en16931' || value === 'france'
+  return value === 'xrechnung' || value === 'en16931' || value === 'france' || value === 'peppol'
 }
 
 /**

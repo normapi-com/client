@@ -3,9 +3,16 @@
 // `@ts-expect-error` must not compile; every other line must.
 
 import type {
+  ExplainRuleOptions,
   FranceInput,
+  GeneratedInvoice,
+  GeneratedNextRelease,
   GenerateOptions,
   GeneratePdfOptions,
+  NextRelease,
+  RuleInfo,
+  ValidateOptions,
+  ValidationResult,
   InvoiceInput,
   LineInput,
   ParseResult,
@@ -243,3 +250,23 @@ export const attribute: string | undefined = result.invoice.lines[0]?.attributes
 export const lineNet: number | null | undefined = result.invoice.lines[0]?.netAmount
 // @ts-expect-error a note's text is text
 export const numericNote: number | undefined = result.invoice.notes?.[0]?.text
+
+// Peppol BIS Billing 3.0: a profile, a rule set, the next release beside a
+// verdict and a generation, and the Peppol texts of a rule.
+
+export const peppol: Profile = 'peppol'
+export const peppolRules: ValidateOptions = { rules: 'peppol' }
+// @ts-expect-error the service checks the French or the Peppol rules on request, no other
+export const belgianRules: ValidateOptions = { rules: 'belgium' }
+export const peppolTexts: ExplainRuleOptions = { rules: 'peppol' }
+// @ts-expect-error only the Peppol texts are asked for by name
+export const frenchTexts: ExplainRuleOptions = { rules: 'france' }
+
+declare const verdict: ValidationResult
+declare const generated: GeneratedInvoice
+declare const rule: RuleInfo
+export const nextReleaseOfVerdict: NextRelease | undefined = verdict.nextRelease
+export const laterFindings: readonly string[] | undefined = verdict.nextRelease?.findings.map((finding) => finding.code)
+export const next: GeneratedNextRelease | null = generated.nextRelease
+export const nextCodes: readonly string[] | undefined = generated.nextRelease?.findingCodes
+export const answeredBy: string | undefined = rule.rules
