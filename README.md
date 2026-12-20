@@ -484,8 +484,9 @@ console.log(`due: ${stated.amountDue} ${invoice.currency}`)
 - `invoice` has the shape `generateInvoice` takes, so a document can be read,
   changed and generated again — `generateInvoice(invoice, { profile })` with
   the `profile` the result names: `'xrechnung'`, `'en16931'`, `'france'` for an
-  invoice read as French, or `null` for any other declaration, and for a
-  profile this version does not know, so that a profile the service names later
+  invoice read as French, `'peppol'` for a Peppol BIS document, or `null` for
+  any other declaration, and for a profile this version does not know, so that a
+  profile the service names later
   does not cost you the result. Every field is present, `null` where the
   document has no value — except `france` (what a French invoice carries, with
   `recipient`, `operation` and the rest), `taxCurrency`, `vatTotalInTaxCurrency`,
