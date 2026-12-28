@@ -44,10 +44,18 @@ export interface Finding {
   readonly rule?: string
   /**
    * The rule in plain language, in the language the client asked for (see
-   * {@link ClientOptions.language}). Every business rule is explained; null
-   * means a schema finding, or a deployment from before explanations existed.
+   * {@link ClientOptions.language}). Every finding is explained; null comes
+   * from a deployment from before explanations existed, or before those of
+   * schema findings.
    */
   readonly explanation: Explanation | null
+  /**
+   * What this very invoice says, in the language asked for: `This invoice says
+   * EUR 999.99; by calculation it is EUR 336.90.` Left out where the service
+   * cannot name it for certain. It quotes the invoice, so treat it like one:
+   * it does not belong in a log.
+   */
+  readonly inThisInvoice?: string
 }
 
 /**
@@ -77,6 +85,14 @@ export interface Explanation {
   readonly fix: string
   /** The page with the full explanation and an XML example. */
   readonly url: string
+  /**
+   * What is wrong with the invoice, in one sentence for a reader who has never
+   * seen a rule code: `The amount due does not match the invoice's other
+   * totals.` Left out by a deployment from before December 2026.
+   */
+  readonly problem?: string
+  /** What a correct invoice says instead, for the same reader. */
+  readonly correction?: string
 }
 
 /**
@@ -288,11 +304,40 @@ export interface ValidateOptions {
    */
   readonly rules?: 'france' | 'peppol'
   /**
+   * `check` also examines a ZUGFeRD PDF as a file: PDF/A-3 and its XMP
+   * metadata. What it breaks comes back as warnings of the origins `PDFA` and
+   * `NORMAPI`. Under `rules: 'france'` a PDF is always examined.
+   */
+  readonly pdf?: 'check'
+  /**
    * The customer this call is for, overriding the client's `customer`; null
    * sends none. See {@link ClientOptions.customer}.
    */
   readonly customer?: string | null
   readonly signal?: AbortSignal
+}
+
+export interface ReportOptions extends ValidateOptions {
+  /**
+   * The file's name, printed in the report. Any script: it is sent
+   * percent-encoded.
+   */
+  readonly documentName?: string
+  /**
+   * The language of the report, for whoever will read it. The client's
+   * {@link ClientOptions.language} when absent, and English without either.
+   */
+  readonly language?: 'de' | 'en' | 'fr'
+}
+
+/** The check as a PDF — what {@link Normapi.validateReport} resolves to. */
+export interface CheckReport {
+  /** The PDF. It holds the invoice's number, names and amounts. */
+  readonly pdf: Uint8Array
+  /** The verdict; null when no rules judged the document, or it is no readable XML. */
+  readonly acceptable: boolean | null
+  /** The rule set release that produced this verdict, e.g. `v2026-08-31`. */
+  readonly rulesetVersion: string | null
 }
 
 export interface ExplainRuleOptions {
@@ -1695,10 +1740,7 @@ export class Normapi {
       headers['X-Document-Name'] = options.documentName
     }
 
-    const search =
-      options.rules === undefined ? '' : `?${new URLSearchParams({ rules: options.rules }).toString()}`
-
-    const response = await this.fetchImpl(`${this.baseUrl}/v1/validate${search}`, {
+    const response = await this.fetchImpl(`${this.baseUrl}/v1/validate${checkQuery(options)}`, {
       method: 'POST',
       headers,
       body: toBody(document),
@@ -1720,6 +1762,58 @@ export class Normapi {
       )
     }
     return result
+  }
+
+  /**
+   * Validate one invoice document and get the result as a PDF for whoever
+   * issued it: which invoice it is, what is wrong and what a correct invoice
+   * says, in plain words, then the fix, the official rule text and the location
+   * of each point for their software. In German, English or French.
+   *
+   * The same check as {@link validate}, with the same documents and errors.
+   * Free and never counted. The service makes the report in memory and does not
+   * store it.
+   */
+  async validateReport(
+    document: string | Uint8Array | ArrayBuffer,
+    options: ReportOptions = {},
+  ): Promise<CheckReport> {
+    const headers = this.headers('application/xml', options.customer)
+    if (options.documentName !== undefined) {
+      // Half a surrogate pair cannot be encoded, and one must not cost the report.
+      headers['X-Document-Name'] = encodeURIComponent(options.documentName.replace(/\p{Cs}/gu, '_'))
+    }
+    if (options.language !== undefined) {
+      headers['Accept-Language'] = options.language
+    }
+
+    const response = await this.fetchImpl(
+      `${this.baseUrl}/v1/validate/report${checkQuery(options)}`,
+      { method: 'POST', headers, body: toBody(document), signal: options.signal ?? null },
+    )
+
+    if (!response.ok) {
+      const body: unknown = await response.json().catch(() => null)
+      throw errorFor(response, body)
+    }
+
+    const verdict = response.headers.get('X-Normapi-Acceptable')
+    const type = response.headers.get('Content-Type') ?? ''
+    if (
+      !type.startsWith('application/pdf') ||
+      (verdict !== 'true' && verdict !== 'false' && verdict !== 'unchecked')
+    ) {
+      throw new NormapiError(
+        'unexpected response shape from the report service',
+        response.status,
+        '',
+      )
+    }
+    return {
+      pdf: new Uint8Array(await response.arrayBuffer()),
+      acceptable: verdict === 'unchecked' ? null : verdict === 'true',
+      rulesetVersion: response.headers.get('X-Normapi-Ruleset'),
+    }
   }
 
   /**
@@ -2022,6 +2116,14 @@ export async function validate(
 }
 
 /** One-shot convenience against the public service. */
+export async function validateReport(
+  document: string | Uint8Array | ArrayBuffer,
+  options: ReportOptions & ClientOptions = {},
+): Promise<CheckReport> {
+  return new Normapi(clientOptionsOf(options)).validateReport(document, options)
+}
+
+/** One-shot convenience against the public service. */
 export async function parse(
   document: string | Uint8Array | ArrayBuffer,
   options: ParseOptions & ClientOptions = {},
@@ -2061,6 +2163,15 @@ function clientOptionsOf(options: ClientOptions): ClientOptions {
     ...(options.apiKey === undefined ? {} : { apiKey: options.apiKey }),
     ...(options.customer === undefined ? {} : { customer: options.customer }),
   }
+}
+
+/** The query of a check: what a validation and its report are asked with alike. */
+function checkQuery(options: ValidateOptions): string {
+  const query = new URLSearchParams()
+  if (options.rules !== undefined) query.set('rules', options.rules)
+  if (options.pdf !== undefined) query.set('pdf', options.pdf)
+  const search = query.toString()
+  return search === '' ? '' : `?${search}`
 }
 
 function toBody(document: string | Uint8Array | ArrayBuffer): string | Uint8Array<ArrayBuffer> {
@@ -2187,6 +2298,8 @@ function parseFinding(value: unknown): Finding | null {
   const test = stringOrNull(value['test'])
   const rule = stringOrNull(value['rule'] ?? null)
   const explanation = parseExplanation(value['explanation'])
+  // Words beside the finding, never part of it: anything but text is left out.
+  const inThisInvoice = value['inThisInvoice']
   if (
     location === undefined ||
     line === undefined ||
@@ -2208,6 +2321,7 @@ function parseFinding(value: unknown): Finding | null {
     test,
     ...(rule === null ? {} : { rule }),
     explanation,
+    ...(isString(inThisInvoice) ? { inThisInvoice } : {}),
   }
 }
 
@@ -2245,7 +2359,15 @@ function parseExplanation(value: unknown): Explanation | null | undefined {
   ) {
     return undefined
   }
-  return { meaning, cause, fix, url }
+  const { problem, correction } = value
+  return {
+    meaning,
+    cause,
+    fix,
+    url,
+    ...(isString(problem) ? { problem } : {}),
+    ...(isString(correction) ? { correction } : {}),
+  }
 }
 
 function isHttpsUrl(value: string): boolean {

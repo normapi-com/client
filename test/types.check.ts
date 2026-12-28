@@ -3,6 +3,7 @@
 // `@ts-expect-error` must not compile; every other line must.
 
 import type {
+  CheckReport,
   ExplainRuleOptions,
   FranceInput,
   GeneratedInvoice,
@@ -10,6 +11,7 @@ import type {
   GenerateOptions,
   GeneratePdfOptions,
   NextRelease,
+  ReportOptions,
   RuleInfo,
   ValidateOptions,
   ValidationResult,
@@ -45,6 +47,15 @@ export const englishPage: GeneratePdfOptions = { pdfLanguage: 'en' }
 export const italianPage: GeneratePdfOptions = { pdfLanguage: 'it' }
 // @ts-expect-error a profile the service does not write
 export const unknownProfileOption: GenerateOptions = { profile: 'austria' }
+
+// The check report: the options of a check, and a language of its own.
+
+export const reportOptions: ReportOptions = { rules: 'france', pdf: 'check', language: 'fr' }
+// @ts-expect-error the report is German, English or French
+export const italianReport: ReportOptions = { language: 'it' }
+export function verdictOf(report: CheckReport): boolean | null {
+  return report.acceptable
+}
 
 // The france object: the recipient and the operation are the two required parts.
 

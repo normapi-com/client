@@ -29,6 +29,7 @@ if (result.acceptable) {
   for (const finding of result.findings) {
     console.log(`${finding.severity} ${finding.code}: ${finding.text}`)
     if (finding.explanation !== null) {
+      console.log(`  ${finding.explanation.problem ?? finding.explanation.meaning}`)
       console.log(`  fix: ${finding.explanation.fix}`)
     }
   }
@@ -41,6 +42,35 @@ detects the content, extracts the embedded invoice XML, and validates that:
 ```ts
 const result = await validate(await readFile('rechnung.pdf'))
 ```
+
+Add `pdf: 'check'` to have the PDF itself examined as well (PDF/A-3 and its XMP
+metadata); what it breaks comes back as warnings.
+
+### A report for whoever issued the invoice: `validateReport`
+
+Only the sender can correct an invoice. `validateReport` runs the same check and
+returns a PDF to send them: which invoice it is, what is wrong and what a
+correct invoice says, in plain words, then a part for their software with the
+fix, the official rule text and the location of each point.
+
+```ts
+import { validateReport } from '@normapi/client'
+import { readFile, writeFile } from 'node:fs/promises'
+
+const report = await validateReport(await readFile('invoice.xml'), {
+  documentName: 'invoice.xml', // printed in the report
+  language: 'en', // or 'de', 'fr': the language of whoever reads it
+})
+
+if (report.acceptable === false) {
+  await writeFile('check-report.pdf', report.pdf)
+}
+```
+
+`acceptable` is `null` when no rules judged the document. The report is free
+and never counted, takes `rules`, `pdf` and `customer` like `validate`, and is
+made in memory and not stored. It holds the invoice's number, names and amounts,
+so treat it like the invoice itself.
 
 ### French invoices: `rules: 'france'`
 
@@ -584,9 +614,13 @@ for await (const row of client.customers({ month: '2026-10' })) {
 - `text` is the rule set's own wording. `explanation` says the same in plain
   language — `meaning`, `cause`, `fix`, and a `url` to where the rule is
   explained on normapi.com — in German, English or French
-  (`language: 'de' | 'en' | 'fr'`, English by default). Every business rule is
-  explained; `explanation` is `null` only on schema findings, and on the PDF/A
-  and NormAPI findings described next.
+  (`language: 'de' | 'en' | 'fr'`, English by default). Every finding is
+  explained, those of the XML schema and of the PDF check included. For a reader
+  who has never seen a rule code it also has `problem`, what is wrong in one
+  sentence, and `correction`, what a correct invoice says.
+- `inThisInvoice` is what this very invoice says: "This invoice says EUR 999.99;
+  by calculation it is EUR 336.90." It is left out where the service cannot name
+  it for certain. It quotes the invoice, so keep it out of your logs.
 - `rules` is `'france'` when the French rules judged the document, `'peppol'`
   when OpenPeppol's did, and is left out of every other result. That includes
   an EXTENDED-CTC-FR invoice you did not ask `rules: 'france'` for: its
@@ -658,14 +692,15 @@ explanation a finding carries:
 import { explainRule } from '@normapi/client'
 
 const rule = await explainRule('br-de-15', { language: 'de' })
-// { code: 'BR-DE-15', language: 'de', explanation: { meaning, cause, fix, url } }
+// { code: 'BR-DE-15', language: 'de',
+//   explanation: { meaning, cause, fix, url, problem, correction } }
 ```
 
 Case does not matter; the result spells the code as the rule set does. A French
 assert id names its rule: `explainRule('BR-FR-05_BT-21', { language: 'fr' })`
 answers with `code: 'BR-FR-05'`, explained in French. It
-resolves to `null` for a code no rule has — schema findings (`cvc-*`) carry no
-explanation.
+resolves to `null` for a code no rule has. The codes of the XML schema
+(`cvc-*`) are no rules: only a finding carries their explanation.
 
 ## Errors
 
