@@ -15,7 +15,7 @@
     "multi-tenant",
     "peppol"
   ],
-  "homepage": "https://normapi.de/en/docs",
+  "homepage": "https://normapi.com/en/docs",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/normapi-com/client.git"

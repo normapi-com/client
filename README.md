@@ -4,7 +4,7 @@ Validate, generate and read German e-invoices — **XRechnung** (UBL and CII)
 and **ZUGFeRD / Factur-X** hybrid PDFs — against the official KoSIT rule set,
 without running a Java toolchain yourself.
 
-This is the client for [NormAPI](https://normapi.de). The service embeds the
+This is the client for [NormAPI](https://normapi.com). The service embeds the
 official validator and the current XRechnung rule set; this package is a thin,
 zero-dependency wrapper around one HTTP call.
 
@@ -583,7 +583,7 @@ for await (const row of client.customers({ month: '2026-10' })) {
   used.
 - `text` is the rule set's own wording. `explanation` says the same in plain
   language — `meaning`, `cause`, `fix`, and a `url` to where the rule is
-  explained on normapi.de — in German, English or French
+  explained on normapi.com — in German, English or French
   (`language: 'de' | 'en' | 'fr'`, English by default). Every business rule is
   explained; `explanation` is `null` only on schema findings, and on the PDF/A
   and NormAPI findings described next.
@@ -719,13 +719,13 @@ runtime dependencies.
 The public endpoint is rate-limited per client (HTTP 429 with `Retry-After`)
 and answers 503 when all validation slots are busy. Both are momentary —
 back off and retry. Uploaded invoices are validated in memory and discarded;
-see the [privacy policy](https://normapi.de/datenschutz).
+see the [privacy policy](https://normapi.com/en/privacy).
 
 ## Getting an API key
 
 Validation works without one, under anonymous rate limits — the examples above
 need no account. Generating invoices does: create a free account at
-[normapi.de](https://normapi.de/en/account) (25 generated invoices a month,
+[normapi.com](https://normapi.com/en/account) (50 generated invoices a month,
 no card), make a key, and pass it as `apiKey`.
 
 ## Issues and questions
